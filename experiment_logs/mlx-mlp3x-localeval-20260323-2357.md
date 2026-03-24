@@ -500,3 +500,38 @@
   - unlike some of the earlier subset results, `8L` also has the better roundtrip delta here, so the full-shard check reduces the concern that its export quality is only winning by luck on a tiny slice.
   - the artifact cost is about `1.26 MB`, which is still comfortably inside the `16 MB` local budget.
 - Decision: KEEP; `8L x 512`, `MLP_MULT=3`, `fp16_embed` remains the default local candidate on the harder proxy too
+
+## Full-Shard Seed Check
+
+- Goal: test whether the full-shard `8L` lead survives a second seed on the same harder local proxy.
+- Added runs:
+  - `7L x 512`, `MLP_MULT=3`, baseline export, seed `2024`
+  - `8L x 512`, `MLP_MULT=3`, `fp16_embed`, seed `2024`
+- Seed `2024` results:
+  - `7L x MLP3`, baseline export:
+    - artifact `9,550,801`
+    - float `val_bpb` `2.254116`
+    - roundtrip `val_bpb` `2.256171`
+    - roundtrip delta `+0.002055`
+  - `8L x MLP3`, `fp16_embed`:
+    - artifact `10,578,413`
+    - float `val_bpb` `2.251583`
+    - roundtrip `val_bpb` `2.253833`
+    - roundtrip delta `+0.002250`
+- Two-seed full-shard averages:
+  - `7L x MLP3`, baseline export:
+    - mean artifact `9,488,240`
+    - mean float `val_bpb` `2.255969`
+    - mean roundtrip `val_bpb` `2.258112`
+    - mean roundtrip delta `+0.002142`
+  - `8L x MLP3`, `fp16_embed`:
+    - mean artifact `10,633,512`
+    - mean float `val_bpb` `2.251237`
+    - mean roundtrip `val_bpb` `2.253361`
+    - mean roundtrip delta `+0.002124`
+- Read:
+  - the `8L x MLP3` lead survives the second seed on the full-shard proxy too.
+  - the gap is now narrow but consistent: about `0.0048` float `val_bpb` and `0.0048` roundtrip `val_bpb` in favor of `8L`.
+  - roundtrip robustness is effectively tied on the harder proxy, so the current local preference for `8L` is no longer relying on a quality-vs-export tradeoff.
+  - the main open question on full-shard is now not model ranking but whether `fp16_embed` is actually the best export for the winning `8L` checkpoints.
+- Decision: KEEP; `8L x 512`, `MLP_MULT=3`, `fp16_embed` remains the default local candidate on the harder proxy
