@@ -557,6 +557,7 @@ INT8_KEEP_FLOAT_STORE_DTYPE = np.float16
 INT8_PER_ROW_SCALE_DTYPE = np.float16
 INT8_CLIP_PERCENTILE = 99.99984
 INT8_CLIP_Q = INT8_CLIP_PERCENTILE / 100.0
+PARAM_GROUP_LOG_LIMIT = int(os.environ.get("PARAM_GROUP_LOG_LIMIT", 24))
 
 
 def _np_float32(arr: mx.array) -> np.ndarray:
@@ -833,6 +834,43 @@ def clip_grad_tree(grads_tree: dict, max_norm: float) -> dict:
     return tree_unflatten([(k, g * scale) for k, g in flat.items()])
 
 
+def parameter_group_name(param_name: str) -> str:
+    if param_name == "tok_emb.weight":
+        return "tok_emb"
+    if param_name == "skip_weights":
+        return "skip_weights"
+    if param_name.startswith("blocks."):
+        parts = param_name.split(".")
+        block_name = ".".join(parts[:2])
+        if len(parts) >= 3 and parts[2] in {"attn", "mlp"}:
+            return f"{block_name}.{parts[2]}"
+        return f"{block_name}.controls"
+    return param_name.rsplit(".", 1)[0]
+
+
+def summarize_parameter_groups(model: GPT) -> tuple[int, int, list[tuple[str, int, int]]]:
+    groups: dict[str, dict[str, int]] = {}
+    total_params = 0
+    total_bytes = 0
+    for name, arr in tree_flatten(model.parameters()):
+        group = parameter_group_name(name)
+        entry = groups.setdefault(group, {"params": 0, "bytes": 0})
+        count = int(np.prod(arr.shape))
+        entry["params"] += count
+        entry["bytes"] += int(arr.nbytes)
+        total_params += count
+        total_bytes += int(arr.nbytes)
+    sorted_groups = sorted(
+        ((name, stats["params"], stats["bytes"]) for name, stats in groups.items()),
+        key=lambda item: (-item[2], item[0]),
+    )
+    return total_params, total_bytes, sorted_groups
+
+
+def write_run_summary(summary_path: Path, payload: dict[str, object]) -> None:
+    summary_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def main() -> None:
     # ==============================================================================
     # TOKENIZER + VALIDATION METRIC SETUP
@@ -841,6 +879,7 @@ def main() -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     logfile = out_dir / f"{args.run_id}.txt"
+    summary_path = out_dir / f"{args.run_id}.summary.json"
     print(logfile)
 
     def log(msg: str, console: bool = True) -> None:
@@ -850,6 +889,7 @@ def main() -> None:
             print(msg, file=f)
 
     code = Path(__file__).read_text(encoding="utf-8")
+    code_bytes = len(code.encode("utf-8"))
     log(code, console=False)
     log("=" * 100, console=False)
     log(f"Running Python {sys.version}", console=False)
@@ -899,6 +939,7 @@ def main() -> None:
         qk_gain_init=args.qk_gain_init,
     )
     opt = SplitOptimizers(model, args)
+    n_params, model_param_bytes, param_groups = summarize_parameter_groups(model)
 
     # ==============================================================================
     # COMPILED TRAIN / EVAL FUNCTIONS (MLX)
@@ -915,7 +956,6 @@ def main() -> None:
     )
 
     # Print config once so logs are self-describing.
-    n_params = sum(int(np.prod(p.shape)) for _, p in tree_flatten(model.parameters()))
     log(f"run_id:{args.run_id}")
     log(f"mlx_version:{mx.__version__}")
     log(f"train_loader:shards pattern={args.train_files}")
@@ -936,6 +976,11 @@ def main() -> None:
         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings}"
     )
+    log(f"code_bytes:{code_bytes} model_param_bytes:{model_param_bytes}")
+    for group_name, group_params, group_bytes in param_groups[:PARAM_GROUP_LOG_LIMIT]:
+        log(f"param_group:{group_name} params:{group_params} bytes:{group_bytes}")
+    if len(param_groups) > PARAM_GROUP_LOG_LIMIT:
+        log(f"param_group:... hidden:{len(param_groups) - PARAM_GROUP_LOG_LIMIT}")
     log(
         f"iterations:{args.iterations} train_batch_tokens:{args.train_batch_tokens} grad_accum_steps:{args.grad_accum_steps} "
         f"microbatch_tokens:{args.microbatch_tokens} microbatch_batch_size:{args.microbatch_tokens // args.train_seq_len} "
@@ -1076,9 +1121,14 @@ def main() -> None:
         f.write(quant_blob)
     quant_file_bytes = quant_path.stat().st_size
     ratio = quant_stats["baseline_tensor_bytes"] / max(quant_stats["int8_payload_bytes"], 1)
+    total_artifact_bytes = code_bytes + quant_file_bytes
     log(
         f"serialized_model_int8_zlib:{quant_file_bytes} bytes "
         f"(payload:{quant_stats['int8_payload_bytes']} raw_pickle:{quant_serialized_bytes} payload_ratio:{ratio:.2f}x)"
+    )
+    log(
+        f"artifact_budget_estimate:code_bytes:{code_bytes} "
+        f"quantized_model_bytes:{quant_file_bytes} total_bytes:{total_artifact_bytes}"
     )
 
     with quant_path.open("rb") as f:
@@ -1098,6 +1148,36 @@ def main() -> None:
     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
     log(f"final_int8_zlib_roundtrip val_loss:{q_val_loss:.4f} val_bpb:{q_val_bpb:.4f} eval_time:{q_eval_ms:.0f}ms")
     log(f"final_int8_zlib_roundtrip_exact val_loss:{q_val_loss:.8f} val_bpb:{q_val_bpb:.8f}")
+    write_run_summary(
+        summary_path,
+        {
+            "artifact_budget_estimate_bytes": total_artifact_bytes,
+            "code_bytes": code_bytes,
+            "dataset_name": dataset_name,
+            "final_int8_roundtrip": {
+                "eval_time_ms": q_eval_ms,
+                "val_bpb": q_val_bpb,
+                "val_loss": q_val_loss,
+            },
+            "model_param_bytes": model_param_bytes,
+            "model_params": n_params,
+            "param_groups": [
+                {"bytes": group_bytes, "name": group_name, "params": group_params}
+                for group_name, group_params, group_bytes in param_groups
+            ],
+            "quantization": {
+                "baseline_tensor_bytes": quant_stats["baseline_tensor_bytes"],
+                "file_bytes": quant_file_bytes,
+                "float_tensors_quantized": quant_stats["num_float_tensors"],
+                "int8_payload_bytes": quant_stats["int8_payload_bytes"],
+                "nonfloat_tensors_passthrough": quant_stats["num_nonfloat_tensors"],
+                "raw_pickle_bytes": quant_serialized_bytes,
+                "tensor_count": quant_stats["num_tensors"],
+            },
+            "run_id": args.run_id,
+        },
+    )
+    log(f"run_summary:{summary_path}")
 
 
 if __name__ == "__main__":
