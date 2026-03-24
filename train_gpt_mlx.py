@@ -94,6 +94,11 @@ class Hyperparameters:
     muon_momentum_warmup_steps: int = int(os.environ.get("MUON_MOMENTUM_WARMUP_STEPS", 500))
     grad_clip_norm: float = float(os.environ.get("GRAD_CLIP_NORM", 0.0))
 
+    # Export / quantization controls.
+    quant_fp16_embed: bool = bool(int(os.environ.get("QUANT_FP16_EMBED", "0")))
+    quant_int6_layer_start: int = int(os.environ.get("QUANT_INT6_LAYER_START", "-1"))
+    quant_int6_layer_end: int = int(os.environ.get("QUANT_INT6_LAYER_END", "-1"))
+
     out_dir: str = os.environ.get("OUT_DIR", "logs")
 
     @property
@@ -591,7 +596,36 @@ def quantize_float_array(arr: mx.array) -> tuple[np.ndarray, np.ndarray]:
     return np.ascontiguousarray(q), scale
 
 
-def quantize_state_dict_int8(flat_state: dict[str, mx.array]) -> tuple[dict[str, object], dict[str, int]]:
+def quantize_float_array_int6(arr: mx.array) -> tuple[np.ndarray, np.ndarray]:
+    """Int6-equivalent export encoded in int8 by rounding to 64 representable levels."""
+    f32 = _np_float32(arr)
+    if f32.ndim == 2:
+        clip_abs = np.quantile(np.abs(f32), INT8_CLIP_Q, axis=1) if f32.size else np.empty((f32.shape[0],), dtype=np.float32)
+        clipped = np.clip(f32, -clip_abs[:, None], clip_abs[:, None])
+        scale = np.maximum(clip_abs / 127.0, 1.0 / 127.0).astype(np.float32, copy=False)
+        q_raw = np.round(clipped / scale[:, None])
+        q = np.clip(np.round(q_raw / 4.0) * 4.0, -128, 124).astype(np.int8, copy=False)
+        return np.ascontiguousarray(q), np.ascontiguousarray(scale.astype(INT8_PER_ROW_SCALE_DTYPE, copy=False))
+
+    clip_abs = float(np.quantile(np.abs(f32).reshape(-1), INT8_CLIP_Q)) if f32.size else 0.0
+    scale = np.array(clip_abs / 127.0 if clip_abs > 0.0 else 1.0, dtype=np.float32)
+    q_raw = np.round(np.clip(f32, -clip_abs, clip_abs) / scale)
+    q = np.clip(np.round(q_raw / 4.0) * 4.0, -128, 124).astype(np.int8, copy=False)
+    return np.ascontiguousarray(q), scale
+
+
+def use_int6_for_tensor(name: str, arr: mx.array, args: Hyperparameters) -> bool:
+    if arr.ndim != 2:
+        return False
+    if args.quant_int6_layer_start < 0 or args.quant_int6_layer_end < 0:
+        return False
+    for layer_idx in range(args.quant_int6_layer_start, args.quant_int6_layer_end + 1):
+        if f"blocks.{layer_idx}." in name:
+            return True
+    return False
+
+
+def quantize_state_dict_int8(flat_state: dict[str, mx.array], args: Hyperparameters) -> tuple[dict[str, object], dict[str, int]]:
     quantized: dict[str, np.ndarray] = {}
     scales: dict[str, np.ndarray] = {}
     dtypes: dict[str, str] = {}
@@ -627,8 +661,18 @@ def quantize_state_dict_int8(flat_state: dict[str, mx.array]) -> tuple[dict[str,
             record_quantization_stats(stats, name, "float_passthrough", baseline_bytes, payload_bytes)
             continue
 
+        if args.quant_fp16_embed and name == "tok_emb.weight":
+            kept = np.ascontiguousarray(np.array(arr.astype(mx.float16), dtype=np.float16, copy=False))
+            passthrough[name] = kept
+            passthrough_orig_dtypes[name] = str(arr.dtype).split(".")[-1]
+            payload_bytes = int(kept.nbytes)
+            stats["int8_payload_bytes"] += payload_bytes
+            record_quantization_stats(stats, name, "fp16_embed", baseline_bytes, payload_bytes)
+            continue
+
         stats["num_float_tensors"] += 1
-        q, s = quantize_float_array(arr)
+        use_int6 = use_int6_for_tensor(name, arr, args)
+        q, s = quantize_float_array_int6(arr) if use_int6 else quantize_float_array(arr)
         if s.ndim > 0:
             qmeta[name] = {"scheme": "per_row", "axis": 0}
         quantized[name] = q
@@ -636,7 +680,7 @@ def quantize_state_dict_int8(flat_state: dict[str, mx.array]) -> tuple[dict[str,
         dtypes[name] = str(arr.dtype).split(".")[-1]
         payload_bytes = int(q.nbytes + s.nbytes)
         stats["int8_payload_bytes"] += payload_bytes
-        record_quantization_stats(stats, name, "int8", baseline_bytes, payload_bytes)
+        record_quantization_stats(stats, name, "int6" if use_int6 else "int8", baseline_bytes, payload_bytes)
     obj: dict[str, object] = {
         "__quant_format__": "int8_clean_per_row_v1",
         "quantized": quantized,
@@ -1023,6 +1067,10 @@ def main() -> None:
         f"matrix_lr:{args.matrix_lr} scalar_lr:{args.scalar_lr} "
         f"muon_momentum:{args.muon_momentum} muon_steps:{args.muon_backend_steps}"
     )
+    log(
+        f"quant_config:fp16_embed:{args.quant_fp16_embed} "
+        f"int6_layer_start:{args.quant_int6_layer_start} int6_layer_end:{args.quant_int6_layer_end}"
+    )
     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
     log(
@@ -1145,7 +1193,7 @@ def main() -> None:
     mx.savez(str(out_path), **flat_state)
     log(f"saved_model:{out_path} bytes:{out_path.stat().st_size}")
 
-    quant_obj, quant_stats = quantize_state_dict_int8(flat_state)
+    quant_obj, quant_stats = quantize_state_dict_int8(flat_state, args)
     quant_raw = pickle.dumps(quant_obj, protocol=pickle.HIGHEST_PROTOCOL)
     quant_blob = zlib.compress(quant_raw, level=9)
     quant_serialized_bytes = len(quant_raw)
@@ -1224,6 +1272,11 @@ def main() -> None:
             ],
             "quantization": {
                 "baseline_tensor_bytes": quant_stats["baseline_tensor_bytes"],
+                "config": {
+                    "fp16_embed": args.quant_fp16_embed,
+                    "int6_layer_end": args.quant_int6_layer_end,
+                    "int6_layer_start": args.quant_int6_layer_start,
+                },
                 "file_bytes": quant_file_bytes,
                 "float_tensors_quantized": quant_stats["num_float_tensors"],
                 "group_stats": [

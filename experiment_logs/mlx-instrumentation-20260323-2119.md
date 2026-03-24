@@ -42,4 +42,11 @@
 
 - Hypothesis: adding explicit export controls for fp16 embeddings and int6-equivalent quantization on a selected block range will give the MLX harness a useful first quantization search surface without changing training behavior.
 - Planned smoke test: rerun the tiny subset job with non-default export flags and verify the logs/summary show the active config, changed mode breakdown, and a completed roundtrip eval.
-- Decision: pending
+- Smoke test command: `RUN_ID=smoke_quant_controls DATA_PATH=./data/datasets/fineweb10B_sp1024_smoke TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model VOCAB_SIZE=1024 ITERATIONS=1 WARMUP_STEPS=1 TRAIN_BATCH_TOKENS=8192 GRAD_ACCUM_STEPS=1 TRAIN_SEQ_LEN=256 VAL_BATCH_SIZE=65536 TRAIN_LOG_EVERY=1 PARAM_GROUP_LOG_LIMIT=8 QUANT_FP16_EMBED=1 QUANT_INT6_LAYER_START=3 QUANT_INT6_LAYER_END=5 python3 train_gpt_mlx.py`
+- Smoke test result:
+  - trainer emitted `quant_config:fp16_embed:True int6_layer_start:3 int6_layer_end:5`
+  - mode breakdown changed as expected: `int8` tensors `36`, `int6` tensors `18`, `fp16_embed` tensors `1`
+  - summary artifact `logs/smoke_quant_controls.summary.json` includes `quantization.config`
+  - roundtrip eval completed with `val_bpb` delta `+0.121961`
+  - artifact estimate under this config was `4,711,978` bytes total on the smoke subset
+- Decision: KEEP
