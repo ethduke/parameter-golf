@@ -110,5 +110,41 @@
   - `fp16 + int6 4..5 attn`: artifact `5,248,562`, roundtrip `val_bpb` `11.133426`
 - Read:
   - `4..5 attn` slightly improved roundtrip quality further, but gave back about `+266k` bytes versus `4..5 all`.
-  - `5..5 all` was not enough to preserve the `4..5 all` tradeoff.
-  - current best balanced export candidate on the smoke subset is still `fp16_embed=1`, `int6` on layers `4..5`, target `all`.
+- `5..5 all` was not enough to preserve the `4..5 all` tradeoff.
+- current best balanced export candidate on the smoke subset is still `fp16_embed=1`, `int6` on layers `4..5`, target `all`.
+
+## Local Eval 1
+
+- Goal: test whether the smoke-subset export winner survives a less toy local run.
+- Setup:
+  - dataset: `fineweb10B_sp1024_localeval`
+  - train tokens: `1,048,576`
+  - val tokens: `262,144`
+  - training: `50` steps, `TRAIN_BATCH_TOKENS=32768`, `TRAIN_SEQ_LEN=256`
+- Seed `1337`:
+  - baseline export: artifact `8,652,519`, float `val_bpb` `2.548004`, roundtrip `2.549587`, delta `+0.001584`
+  - `fp16_embed + int6 4..5 all`: artifact `7,981,554`, float `val_bpb` `2.552557`, roundtrip `2.555317`, delta `+0.002760`
+- Seed `2024`:
+  - baseline export: artifact `8,644,086`, float `val_bpb` `2.550268`, roundtrip `2.552775`, delta `+0.002507`
+  - `fp16_embed + int6 4..5 all`: artifact `8,040,506`, float `val_bpb` `2.549960`, roundtrip `2.552037`, delta `+0.002077`
+- Read:
+  - the candidate export consistently saves about `0.60-0.67 MB`.
+  - roundtrip quality is mixed across seeds: worse on `1337`, better on `2024`.
+  - this is not strong enough evidence to call the candidate a clear win beyond smoke tests.
+
+## Local Eval 2
+
+- Goal: test whether `fp16_embed + int6 4..5 attn` is a better medium-run compromise than `4..5 all`.
+- Seed `1337`: artifact `8,142,779`, float `val_bpb` `2.600574`, roundtrip `2.598053`, delta `-0.002521`
+- Seed `2024`: artifact `8,401,577`, float `val_bpb` `2.570288`, roundtrip `2.573774`, delta `+0.003486`
+- Read:
+  - this variant is too unstable on the current local protocol.
+  - it does not beat `4..5 all` as a reliable candidate.
+
+## Current Take
+
+- Keep the export controls and the `4..5 all` recipe as a live candidate, but not as a promoted default.
+- The strongest conclusion so far is size-only: `fp16_embed + int6 4..5 all` reliably cuts artifact bytes.
+- The quality conclusion is unresolved; the next useful step is either:
+  - repeat the medium local comparison across more seeds, or
+  - hold export fixed and move on to a training-side idea with more upside than export-only tuning.
