@@ -160,3 +160,37 @@
 - Quality leader: `8L x 512`, `MLP_MULT=3` with `fp16_embed + int6 4..5 all`.
 - Size-aware leader: `7L x 512`, `MLP_MULT=3` with baseline export.
 - The export recipe is not universally good; it appears to interact positively only with the `8L x MLP3` checkpoint among the candidates tested so far.
+
+## Stability Check
+
+- Goal: test the two lead pairings across additional seeds on the same medium local subset.
+- Added runs:
+  - `8L x MLP3 + q45` with seeds `2024` and `7`
+  - `7L x MLP3 + baseline export` with seeds `2024` and `7`
+- Per-seed roundtrip `val_bpb`:
+  - `8L x MLP3 + q45`: `2.519009`, `2.519216`, `2.527632`
+  - `7L x MLP3 + baseline`: `2.530273`, `2.508260`, `2.508246`
+- Three-seed averages:
+  - `8L x MLP3 + q45`:
+    - mean artifact `9,147,476`
+    - mean float `val_bpb` `2.521886`
+    - mean roundtrip `val_bpb` `2.521952`
+    - mean roundtrip delta `+0.000066`
+  - `7L x MLP3 + baseline`:
+    - mean artifact `8,766,996`
+    - mean float `val_bpb` `2.514485`
+    - mean roundtrip `val_bpb` `2.515593`
+    - mean roundtrip delta `+0.001108`
+- Read:
+  - the original `8L x MLP3 + q45` lead was not stable enough across seeds.
+  - `7L x MLP3 + baseline export` is now the stronger average performer on this local protocol, while also keeping a smaller artifact.
+  - `8L x MLP3 + q45` still looks viable, but now as a high-variance alternative rather than the default best point.
+
+## Updated Ranking
+
+- 1. `7L x 512`, `MLP_MULT=3`, baseline export: best average local result so far.
+- 2. `8L x 512`, `MLP_MULT=3`, `q45` export: stronger on some seeds, but less stable.
+- 3. `8L x 512`, `MLP_HIDDEN_DIM=1408`, baseline export.
+- 4. `8L x 512`, `MLP_HIDDEN_DIM=1280`, baseline export.
+- 5. baseline `9L x 512`, `MLP_MULT=2`.
+- Rejects: `9L x 512`, `MLP_MULT=3`.
