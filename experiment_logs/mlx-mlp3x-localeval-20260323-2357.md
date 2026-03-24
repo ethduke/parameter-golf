@@ -194,3 +194,43 @@
 - 4. `8L x 512`, `MLP_HIDDEN_DIM=1280`, baseline export.
 - 5. baseline `9L x 512`, `MLP_MULT=2`.
 - Rejects: `9L x 512`, `MLP_MULT=3`.
+
+## Longer-Run Check
+
+- Goal: test whether the `7L x MLP3` lead survives at `100` steps and compare it directly with the `8L x MLP3 + q45` pairing on the same longer schedule.
+- Setup:
+  - dataset `fineweb10B_sp1024_localeval`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=32768`
+  - `TRAIN_SEQ_LEN=256`
+  - `VAL_BATCH_SIZE=65536`
+  - seed `1337`
+- Results:
+  - baseline `9L x 512`, `MLP_MULT=2`:
+    - artifact `9,408,546`
+    - float `val_bpb` `2.201398`
+    - roundtrip `val_bpb` `2.204133`
+    - roundtrip delta `+0.002736`
+  - `7L x 512`, `MLP_MULT=3`, baseline export:
+    - artifact `9,585,437`
+    - float `val_bpb` `2.197126`
+    - roundtrip `val_bpb` `2.199690`
+    - roundtrip delta `+0.002563`
+  - `8L x 512`, `MLP_MULT=3`, `q45` export:
+    - artifact `9,511,534`
+    - float `val_bpb` `2.190452`
+    - roundtrip `val_bpb` `2.195750`
+    - roundtrip delta `+0.005298`
+- Read:
+  - both MLP-heavy variants still beat the baseline once trained longer.
+  - on this `100`-step schedule, `8L x MLP3 + q45` overtakes `7L x MLP3` on both float and roundtrip quality while also ending up slightly smaller.
+  - the main remaining caveat is export sensitivity: `8L x MLP3 + q45` has the worst roundtrip delta of the three, so its win depends on the better-trained float checkpoint more than on a gentle export path.
+  - the local frontier is now split by protocol: `7L x MLP3` looked best on the short multi-seed screen, while `8L x MLP3 + q45` looks best on the longer single-seed screen.
+- Decision: KEEP both frontier points; promote `8L x MLP3 + q45` back to the lead candidate for longer local runs
+
+## Current Working Read
+
+- 1. `8L x 512`, `MLP_MULT=3`, `q45` export: best `100`-step local quality so far, and slightly smaller than `7L x MLP3` on the same schedule.
+- 2. `7L x 512`, `MLP_MULT=3`, baseline export: best short-run average and still the lower-risk option on export robustness.
+- 3. baseline `9L x 512`, `MLP_MULT=2`: now clearly behind both MLP-heavy candidates on the longer local schedule.
+- Open question: whether the longer-run `8L` lead survives across more seeds, or whether the short-run multi-seed `7L` result is the better proxy for the real target regime.
