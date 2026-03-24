@@ -138,3 +138,25 @@
 - 4. `8L x 512`, `MLP_HIDDEN_DIM=1280`: smaller but weaker than `7L x MLP3`.
 - 5. baseline `9L x 512`, `MLP_MULT=2`.
 - Rejects: `9L x 512`, `MLP_MULT=3`.
+
+## Export Frontier
+
+- Goal: compare baseline export vs `fp16_embed + int6 4..5 all` on identical saved checkpoints for the leading architecture candidates.
+- `8L x MLP3`:
+  - baseline export: artifact `9,780,415`, roundtrip `val_bpb` `2.519009`, delta `+0.000528`
+  - `q45` export: artifact `8,859,177`, roundtrip `val_bpb` `2.517730`, delta `-0.000751`
+  - Read: for this architecture, the size-saving export is strictly better locally; it cuts about `0.92 MB` and slightly improves roundtrip validation.
+- `7L x MLP3`:
+  - baseline export: artifact `8,604,839`, roundtrip `val_bpb` `2.530273`, delta `+0.001842`
+  - `q45` export: artifact `7,685,145`, roundtrip `val_bpb` `2.531579`, delta `+0.003147`
+  - Read: for this architecture, the same export hurts quality enough that the bytes saved do not look worth it.
+- `8L x hidden=1408`:
+  - baseline export: artifact `9,148,827`, roundtrip `val_bpb` `2.525238`, delta `+0.002154`
+  - `q45` export: artifact `8,310,420`, roundtrip `val_bpb` `2.526124`, delta `+0.003041`
+  - Read: same pattern as `7L x MLP3`; export saves bytes but worsens roundtrip quality.
+
+## Current Best Pairings
+
+- Quality leader: `8L x 512`, `MLP_MULT=3` with `fp16_embed + int6 4..5 all`.
+- Size-aware leader: `7L x 512`, `MLP_MULT=3` with baseline export.
+- The export recipe is not universally good; it appears to interact positively only with the `8L x MLP3` checkpoint among the candidates tested so far.
