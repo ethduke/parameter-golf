@@ -98,6 +98,7 @@ class Hyperparameters:
     quant_fp16_embed: bool = bool(int(os.environ.get("QUANT_FP16_EMBED", "0")))
     quant_int6_layer_start: int = int(os.environ.get("QUANT_INT6_LAYER_START", "-1"))
     quant_int6_layer_end: int = int(os.environ.get("QUANT_INT6_LAYER_END", "-1"))
+    quant_int6_target: str = os.environ.get("QUANT_INT6_TARGET", "all")
 
     out_dir: str = os.environ.get("OUT_DIR", "logs")
 
@@ -619,6 +620,12 @@ def use_int6_for_tensor(name: str, arr: mx.array, args: Hyperparameters) -> bool
         return False
     if args.quant_int6_layer_start < 0 or args.quant_int6_layer_end < 0:
         return False
+    if args.quant_int6_target not in {"all", "mlp", "attn"}:
+        raise ValueError(f"Unsupported QUANT_INT6_TARGET={args.quant_int6_target!r}")
+    if args.quant_int6_target == "mlp" and ".mlp." not in name:
+        return False
+    if args.quant_int6_target == "attn" and ".attn." not in name:
+        return False
     for layer_idx in range(args.quant_int6_layer_start, args.quant_int6_layer_end + 1):
         if f"blocks.{layer_idx}." in name:
             return True
@@ -1069,7 +1076,8 @@ def main() -> None:
     )
     log(
         f"quant_config:fp16_embed:{args.quant_fp16_embed} "
-        f"int6_layer_start:{args.quant_int6_layer_start} int6_layer_end:{args.quant_int6_layer_end}"
+        f"int6_layer_start:{args.quant_int6_layer_start} int6_layer_end:{args.quant_int6_layer_end} "
+        f"int6_target:{args.quant_int6_target}"
     )
     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
@@ -1276,6 +1284,7 @@ def main() -> None:
                     "fp16_embed": args.quant_fp16_embed,
                     "int6_layer_end": args.quant_int6_layer_end,
                     "int6_layer_start": args.quant_int6_layer_start,
+                    "int6_target": args.quant_int6_target,
                 },
                 "file_bytes": quant_file_bytes,
                 "float_tensors_quantized": quant_stats["num_float_tensors"],

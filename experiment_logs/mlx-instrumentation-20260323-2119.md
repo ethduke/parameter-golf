@@ -66,3 +66,20 @@
   - mid-layer `int6` saves about `-804k` bytes with almost no extra roundtrip damage versus the baseline export.
   - all-layer `int6` compresses much harder, but degrades the roundtrip gap the most in this sweep.
 - Next candidate: try `fp16` embeddings plus a narrower `int6` slice, or restrict `int6` to MLP weights only instead of all matrices in a layer range.
+
+## Patch 5
+
+- Hypothesis: the layer-range `int6` control is too coarse, and an `mlp`-only selector should preserve more roundtrip quality because MLP weights dominate payload.
+- Smoke test / ablation commands:
+  - `RUN_ID=sweep_q_int6_3_5_mlp ... QUANT_INT6_LAYER_START=3 QUANT_INT6_LAYER_END=5 QUANT_INT6_TARGET=mlp python3 train_gpt_mlx.py`
+  - `RUN_ID=sweep_q_fp16embed_int6_3_5_mlp ... QUANT_FP16_EMBED=1 QUANT_INT6_LAYER_START=3 QUANT_INT6_LAYER_END=5 QUANT_INT6_TARGET=mlp python3 train_gpt_mlx.py`
+- Result:
+  - `int6` on layers `3..5`, all matrices: artifact `4,300,280`, roundtrip `val_bpb` `11.151848`, delta `+0.137277`
+  - `int6` on layers `3..5`, `mlp` only: artifact `4,713,264`, roundtrip `val_bpb` `11.149791`, delta `+0.137254`
+  - `fp16_embed + int6 3..5`, all matrices: artifact `4,712,102`, roundtrip `val_bpb` `11.136719`, delta `+0.122508`
+  - `fp16_embed + int6 3..5`, `mlp` only: artifact `5,126,336`, roundtrip `val_bpb` `11.135319`, delta `+0.120471`
+- Read:
+  - `mlp`-only `int6` does improve the roundtrip gap a bit.
+  - the improvement is small on this smoke setup and costs about `+413k` bytes relative to quantizing all matrices in the same layer range.
+  - the selector is still worth keeping because it creates a clean quality/size tradeoff instead of forcing one coarse policy.
+- Decision: KEEP
