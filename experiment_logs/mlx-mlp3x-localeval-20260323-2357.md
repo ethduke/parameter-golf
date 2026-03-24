@@ -365,3 +365,31 @@
 - 2. `7L x 512`, `MLP_MULT=3`, baseline export: smaller fallback with slightly better mean export robustness.
 - 3. `8L x 512`, `MLP_MULT=3`, `q45` export: compression-focused variant, but no longer the best quality/size pairing locally.
 - 4. baseline `9L x 512`, `MLP_MULT=2`.
+
+## Longer-Schedule Check
+
+- Goal: push the two lead models to a less toy local budget with the same medium subset, same seed, and baseline export.
+- Setup:
+  - dataset `fineweb10B_sp1024_localeval`
+  - `ITERATIONS=200`
+  - `TRAIN_BATCH_TOKENS=32768`
+  - `TRAIN_SEQ_LEN=256`
+  - `VAL_BATCH_SIZE=65536`
+  - seed `1337`
+- Results:
+  - `7L x 512`, `MLP_MULT=3`, baseline export:
+    - artifact `9,850,943`
+    - float `val_bpb` `2.378463`
+    - roundtrip `val_bpb` `2.377216`
+    - roundtrip delta `-0.001247`
+  - `8L x 512`, `MLP_MULT=3`, baseline export:
+    - artifact `9,327,587`
+    - float `val_bpb` `2.164519`
+    - roundtrip `val_bpb` `2.176098`
+    - roundtrip delta `+0.011579`
+- Read:
+  - the longer schedule strongly favors `8L x MLP3`; it improves substantially versus its `100`-step results.
+  - `7L x MLP3` regresses badly on this run relative to its `100`-step behavior, which suggests either overfitting or increased instability on the tiny local protocol.
+  - even with the larger roundtrip delta, the `8L` model's absolute roundtrip quality is far better than the `7L` result here.
+  - the artifact comparison also flipped in `8L`'s favor on this run, likely because the compressed payload size is sensitive to the learned weights rather than just the raw parameter count.
+- Decision: KEEP; `8L x 512`, `MLP_MULT=3`, baseline export remains the default local candidate and looks stronger, not weaker, at the longer schedule
