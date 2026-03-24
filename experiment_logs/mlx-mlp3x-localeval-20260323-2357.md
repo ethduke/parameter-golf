@@ -472,3 +472,31 @@
 - 2. `8L x 512`, `MLP_MULT=3`, baseline export: nearly tied, but slightly worse on roundtrip quality.
 - 3. `7L x 512`, `MLP_MULT=3`, baseline export: fallback with gentler export behavior, but clearly behind on absolute quality at `200` steps.
 - Open question: whether the `8L` lead survives when the local proxy is made harder, either with a larger subset or a closer-to-target training regime.
+
+## Full-Shard Check
+
+- Goal: replace the tiny `localeval` proxy with the full local shard export and see whether the current lead survives on a much heavier validation set.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=32768`
+  - `TRAIN_SEQ_LEN=256`
+  - `VAL_BATCH_SIZE=65536`
+  - seed `1337`
+- Results:
+  - `7L x 512`, `MLP_MULT=3`, baseline export:
+    - artifact `9,425,680`
+    - float `val_bpb` `2.257823`
+    - roundtrip `val_bpb` `2.260052`
+    - roundtrip delta `+0.002229`
+  - `8L x 512`, `MLP_MULT=3`, `fp16_embed`:
+    - artifact `10,688,612`
+    - float `val_bpb` `2.250891`
+    - roundtrip `val_bpb` `2.252889`
+    - roundtrip delta `+0.001998`
+- Read:
+  - the `8L x MLP3` lead survives the harder full-shard proxy.
+  - the quality gap is smaller than on the tiny `localeval` subset, but it still favors `8L` on both float and roundtrip validation.
+  - unlike some of the earlier subset results, `8L` also has the better roundtrip delta here, so the full-shard check reduces the concern that its export quality is only winning by luck on a tiny slice.
+  - the artifact cost is about `1.26 MB`, which is still comfortably inside the `16 MB` local budget.
+- Decision: KEEP; `8L x 512`, `MLP_MULT=3`, `fp16_embed` remains the default local candidate on the harder proxy too
