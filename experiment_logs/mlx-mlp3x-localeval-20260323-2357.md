@@ -234,7 +234,7 @@
 - 2. `7L x 512`, `MLP_MULT=3`, baseline export: smaller fallback and still the lower-risk option on export robustness.
 - 3. `8L x 512`, `MLP_MULT=3`, `q45` export: still useful as a compression lever, but no longer the best local pairing for this architecture.
 - 4. baseline `9L x 512`, `MLP_MULT=2`: now clearly behind both MLP-heavy candidates on the longer local schedule.
-- Open question: whether the `8L x MLP3` local lead with baseline export survives once the direction is moved closer to the real target regime.
+- Open question: whether the `8L x MLP3` local lead with baseline export survives when moved closer to the real target regime and larger-scale data/throughput constraints.
 
 ## Longer-Run Stability Check
 
@@ -323,3 +323,45 @@
   - `fp16_embed` only is almost tied with baseline export on quality, but costs about `0.35 MB` more and does not look clearly better.
   - the best current local pairing is therefore `8L x 512`, `MLP_MULT=3`, baseline export.
 - Decision: REVISE the lead pairing; keep `8L x MLP3`, drop `q45` as the default export for the current local winner
+
+## Longer-Run Third-Seed Check
+
+- Goal: extend the `100`-step frontier to a third seed using the now-current default pairing for `8L x MLP3`, which is baseline export.
+- Added runs:
+  - `7L x 512`, `MLP_MULT=3`, baseline export, seed `7`
+  - `8L x 512`, `MLP_MULT=3`, baseline export, seed `7`
+- Per-seed results:
+  - `7L x MLP3`, seed `7`:
+    - artifact `9,289,914`
+    - float `val_bpb` `2.191032`
+    - roundtrip `val_bpb` `2.194246`
+    - roundtrip delta `+0.003214`
+  - `8L x MLP3`, baseline export, seed `7`:
+    - artifact `10,099,419`
+    - float `val_bpb` `2.188472`
+    - roundtrip `val_bpb` `2.190750`
+    - roundtrip delta `+0.002278`
+- Three-seed `100`-step averages:
+  - `7L x MLP3`, baseline export:
+    - mean artifact `9,456,027`
+    - mean float `val_bpb` `2.194380`
+    - mean roundtrip `val_bpb` `2.196823`
+    - mean roundtrip delta `+0.002444`
+  - `8L x MLP3`, baseline export:
+    - mean artifact `10,282,609`
+    - mean float `val_bpb` `2.189247`
+    - mean roundtrip `val_bpb` `2.191786`
+    - mean roundtrip delta `+0.002540`
+- Read:
+  - the `8L x MLP3` lead survives the third `100`-step seed once evaluated with the corrected baseline export policy.
+  - the longer-run quality gap is now consistent: `8L` wins by about `0.0050` roundtrip `val_bpb` on average.
+  - the price is modest on this local protocol: about `0.83 MB` more artifact bytes than `7L`, while both remain well below the `16 MB` cap.
+  - export robustness between the two is now much closer than it looked under `q45`; the mean roundtrip deltas are within about `0.00010`.
+- Decision: KEEP; the current default local candidate remains `8L x 512`, `MLP_MULT=3`, baseline export
+
+## Updated Working Ranking
+
+- 1. `8L x 512`, `MLP_MULT=3`, baseline export: best three-seed `100`-step local result so far.
+- 2. `7L x 512`, `MLP_MULT=3`, baseline export: smaller fallback with slightly better mean export robustness.
+- 3. `8L x 512`, `MLP_MULT=3`, `q45` export: compression-focused variant, but no longer the best quality/size pairing locally.
+- 4. baseline `9L x 512`, `MLP_MULT=2`.
