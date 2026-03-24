@@ -428,3 +428,47 @@
   - average artifact size at `200` steps is also slightly better for `8L`, so the current local winner is not paying a byte penalty for the extra layer depth on these trained checkpoints.
   - the real remaining concern is no longer model ranking; it is export sensitivity on the stronger `8L` checkpoints, where roundtrip degradation is still materially larger than on `7L`.
 - Decision: KEEP; `8L x 512`, `MLP_MULT=3`, baseline export remains the default candidate, and export-policy refinement is now the highest-value next step
+
+## Export Re-check On Trained `200`-Step `8L` Checkpoints
+
+- Goal: test whether a gentler export can reduce roundtrip damage on the stronger `8L x MLP3` checkpoints without threatening the size budget.
+- Added export-only comparisons on both saved `200`-step `8L` checkpoints with `QUANT_FP16_EMBED=1`.
+- Seed `1337` checkpoint:
+  - baseline export:
+    - artifact `9,327,587`
+    - roundtrip `val_bpb` `2.176098`
+    - roundtrip delta `+0.011579`
+  - `fp16_embed` export:
+    - artifact `9,736,998`
+    - roundtrip `val_bpb` `2.175953`
+    - roundtrip delta `+0.011433`
+- Seed `2024` checkpoint:
+  - baseline export:
+    - artifact `10,369,998`
+    - roundtrip `val_bpb` `2.320305`
+    - roundtrip delta `+0.003910`
+  - `fp16_embed` export:
+    - artifact `10,735,058`
+    - roundtrip `val_bpb` `2.319833`
+    - roundtrip delta `+0.003438`
+- Two-seed `200`-step averages for `8L x MLP3`:
+  - baseline export:
+    - mean artifact `9,848,792`
+    - mean roundtrip `val_bpb` `2.248202`
+    - mean roundtrip delta `+0.007745`
+  - `fp16_embed` export:
+    - mean artifact `10,236,028`
+    - mean roundtrip `val_bpb` `2.247893`
+    - mean roundtrip delta `+0.007436`
+- Read:
+  - `fp16_embed` gives a small but consistent roundtrip improvement on both trained `200`-step `8L` checkpoints.
+  - the byte cost is modest, about `0.39 MB` on average, and still leaves a wide margin under the `16 MB` cap.
+  - this is not a dramatic gain, but it is the first export refinement on the `200`-step winner that moves in the right direction on both seeds.
+- Decision: REVISE the default export for the current local winner to `8L x 512`, `MLP_MULT=3`, `fp16_embed`
+
+## Current Working Read
+
+- 1. `8L x 512`, `MLP_MULT=3`, `fp16_embed`: best current local pairing on the trained `200`-step checkpoints.
+- 2. `8L x 512`, `MLP_MULT=3`, baseline export: nearly tied, but slightly worse on roundtrip quality.
+- 3. `7L x 512`, `MLP_MULT=3`, baseline export: fallback with gentler export behavior, but clearly behind on absolute quality at `200` steps.
+- Open question: whether the `8L` lead survives when the local proxy is made harder, either with a larger subset or a closer-to-target training regime.
