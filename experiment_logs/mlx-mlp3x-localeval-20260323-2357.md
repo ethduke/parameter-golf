@@ -97,3 +97,44 @@
 - Primary local candidate on this branch: `8L x 512`, `MLP_MULT=3`.
 - Secondary size-aware fallback: `8L x 512`, `MLP_HIDDEN_DIM=1280`.
 - Next useful follow-up: test `7L x MLP3` or an `8L` hidden size between `1280` and `1536` if we want to keep trading bytes against quality.
+
+## Run 4
+
+- Hypothesis: `7L x MLP3` may keep most of the `8L x MLP3` quality gain while giving back bytes.
+- Result:
+  - params `17,055,288`
+  - artifact `8,604,839`
+  - float `val_bpb` `2.528432`
+  - roundtrip `val_bpb` `2.530273`
+  - roundtrip delta `+0.001841`
+  - step time about `0.84s`
+- Read:
+  - clearly better than the original baseline on both float and roundtrip metrics.
+  - not as strong as `8L x MLP3` on quality, but much closer in artifact size to the baseline.
+  - stronger size/quality tradeoff than `8L x hidden=1280`.
+- Decision: KEEP
+
+## Run 5
+
+- Hypothesis: `8L` with `MLP_HIDDEN_DIM=1408` may land between the `1280` fallback and the `8L x MLP3` leader.
+- Result:
+  - params `18,368,576`
+  - artifact `9,148,827`
+  - float `val_bpb` `2.523083`
+  - roundtrip `val_bpb` `2.525238`
+  - roundtrip delta `+0.002154`
+  - step time about `0.93s`
+- Read:
+  - this is better than the `1280` midpoint and better than baseline.
+  - it still loses to `8L x MLP3` on quality, and to `7L x MLP3` on bytes.
+  - useful as another point on the frontier, but not the new lead candidate.
+- Decision: KEEP as tertiary point
+
+## Revised Ranking
+
+- 1. `8L x 512`, `MLP_MULT=3`: best raw local quality, still under the 16 MB local export budget.
+- 2. `7L x 512`, `MLP_MULT=3`: best size-aware alternative so far.
+- 3. `8L x 512`, `MLP_HIDDEN_DIM=1408`: middle point on the frontier.
+- 4. `8L x 512`, `MLP_HIDDEN_DIM=1280`: smaller but weaker than `7L x MLP3`.
+- 5. baseline `9L x 512`, `MLP_MULT=2`.
+- Rejects: `9L x 512`, `MLP_MULT=3`.
