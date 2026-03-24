@@ -230,10 +230,11 @@
 
 ## Current Working Read
 
-- 1. `8L x 512`, `MLP_MULT=3`, `q45` export: best `100`-step local quality so far, and slightly smaller than `7L x MLP3` on the same schedule.
-- 2. `7L x 512`, `MLP_MULT=3`, baseline export: best short-run average and still the lower-risk option on export robustness.
-- 3. baseline `9L x 512`, `MLP_MULT=2`: now clearly behind both MLP-heavy candidates on the longer local schedule.
-- Open question: how much the `8L x MLP3 + q45` export sensitivity matters once this direction is moved closer to the real target regime.
+- 1. `8L x 512`, `MLP_MULT=3`, baseline export: best current local candidate after re-checking export policy on the trained `100`-step checkpoints.
+- 2. `7L x 512`, `MLP_MULT=3`, baseline export: smaller fallback and still the lower-risk option on export robustness.
+- 3. `8L x 512`, `MLP_MULT=3`, `q45` export: still useful as a compression lever, but no longer the best local pairing for this architecture.
+- 4. baseline `9L x 512`, `MLP_MULT=2`: now clearly behind both MLP-heavy candidates on the longer local schedule.
+- Open question: whether the `8L x MLP3` local lead with baseline export survives once the direction is moved closer to the real target regime.
 
 ## Longer-Run Stability Check
 
@@ -269,3 +270,56 @@
   - the main cost is still export sensitivity: its roundtrip delta remains about `2.4x` larger than the `7L` model's.
   - the local frontier is no longer ambiguous on longer runs: `8L x MLP3 + q45` is the lead candidate, while `7L x MLP3` remains the more conservative fallback.
 - Decision: KEEP; promote `8L x MLP3 + q45` as the default candidate for the next serious local or CUDA-port-oriented step
+
+## Export Re-check On Trained `8L` Checkpoints
+
+- Goal: verify whether `q45` is actually the right export for the longer-run `8L x MLP3` winner, using export-only evaluation on the saved `100`-step checkpoints.
+- Added export-only comparisons on both `8L x MLP3` checkpoints:
+  - baseline export
+  - `fp16_embed` only
+  - existing `q45` results from the training runs
+- Seed `1337` checkpoint:
+  - baseline export:
+    - artifact `10,435,187`
+    - roundtrip `val_bpb` `2.193066`
+    - roundtrip delta `+0.002614`
+  - `fp16_embed` only:
+    - artifact `10,788,262`
+    - roundtrip `val_bpb` `2.192971`
+    - roundtrip delta `+0.002519`
+  - `q45` export:
+    - artifact `9,511,534`
+    - roundtrip `val_bpb` `2.195750`
+    - roundtrip delta `+0.005298`
+- Seed `2024` checkpoint:
+  - baseline export:
+    - artifact `10,313,222`
+    - roundtrip `val_bpb` `2.191543`
+    - roundtrip delta `+0.002727`
+  - `fp16_embed` only:
+    - artifact `10,669,847`
+    - roundtrip `val_bpb` `2.191621`
+    - roundtrip delta `+0.002806`
+  - `q45` export:
+    - artifact `9,393,006`
+    - roundtrip `val_bpb` `2.193580`
+    - roundtrip delta `+0.004764`
+- Two-seed averages for `8L x MLP3`:
+  - baseline export:
+    - mean artifact `10,374,204`
+    - mean roundtrip `val_bpb` `2.192304`
+    - mean roundtrip delta `+0.002670`
+  - `fp16_embed` only:
+    - mean artifact `10,729,054`
+    - mean roundtrip `val_bpb` `2.192296`
+    - mean roundtrip delta `+0.002663`
+  - `q45` export:
+    - mean artifact `9,452,270`
+    - mean roundtrip `val_bpb` `2.194665`
+    - mean roundtrip delta `+0.005031`
+- Read:
+  - on the trained `100`-step checkpoints, `q45` is no longer the best export policy for `8L x MLP3`.
+  - baseline export beats `q45` on roundtrip quality for both seeds while still staying comfortably under the `16 MB` cap.
+  - `fp16_embed` only is almost tied with baseline export on quality, but costs about `0.35 MB` more and does not look clearly better.
+  - the best current local pairing is therefore `8L x 512`, `MLP_MULT=3`, baseline export.
+- Decision: REVISE the lead pairing; keep `8L x MLP3`, drop `q45` as the default export for the current local winner
