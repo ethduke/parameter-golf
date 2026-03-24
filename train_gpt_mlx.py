@@ -99,6 +99,7 @@ class Hyperparameters:
     quant_int6_layer_start: int = int(os.environ.get("QUANT_INT6_LAYER_START", "-1"))
     quant_int6_layer_end: int = int(os.environ.get("QUANT_INT6_LAYER_END", "-1"))
     quant_int6_target: str = os.environ.get("QUANT_INT6_TARGET", "all")
+    load_model_path: str = os.environ.get("LOAD_MODEL_PATH", "")
 
     out_dir: str = os.environ.get("OUT_DIR", "logs")
 
@@ -951,6 +952,11 @@ def write_run_summary(summary_path: Path, payload: dict[str, object]) -> None:
     summary_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def load_state_npz(path: Path) -> dict[str, mx.array]:
+    loaded = mx.load(str(path))
+    return dict(loaded.items()) if hasattr(loaded, "items") else dict(loaded)
+
+
 def main() -> None:
     # ==============================================================================
     # TOKENIZER + VALIDATION METRIC SETUP
@@ -1079,6 +1085,8 @@ def main() -> None:
         f"int6_layer_start:{args.quant_int6_layer_start} int6_layer_end:{args.quant_int6_layer_end} "
         f"int6_target:{args.quant_int6_target}"
     )
+    if args.load_model_path:
+        log(f"load_model_path:{args.load_model_path}")
     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
     log(f"compute_dtype:{COMPUTE_DTYPE} compile:True")
     log(
@@ -1088,9 +1096,36 @@ def main() -> None:
     )
 
     # ==============================================================================
-    # TRAINING LOOP
+    # TRAINING LOOP / OPTIONAL LOAD-ONLY EVAL
     # ==============================================================================
-    if args.warmup_steps > 0:
+    train_time_ms = 0.0
+    max_wallclock_ms = 1000.0 * args.max_wallclock_seconds if args.max_wallclock_seconds > 0 else None
+    stop_after_step: int | None = None
+    last_float_val_loss: float | None = None
+    last_float_val_bpb: float | None = None
+
+    if args.load_model_path:
+        load_path = Path(args.load_model_path)
+        if not load_path.is_file():
+            raise FileNotFoundError(f"LOAD_MODEL_PATH not found: {load_path}")
+        model.update(tree_unflatten(list(load_state_npz(load_path).items())))
+        log(f"loaded_model:{load_path}")
+        eval_t0 = time.perf_counter()
+        last_float_val_loss, last_float_val_bpb = eval_val(
+            args,
+            compiled_loss,
+            val_tokens,
+            base_bytes_lut,
+            has_leading_space_lut,
+            is_boundary_token_lut,
+            log_fn=log,
+        )
+        train_time_ms = 1000.0 * (time.perf_counter() - eval_t0)
+        log(
+            f"loaded_model_eval val_loss:{last_float_val_loss:.4f} val_bpb:{last_float_val_bpb:.4f} "
+            f"eval_time:{train_time_ms:.0f}ms"
+        )
+    elif args.warmup_steps > 0:
         # Warmup should only prime MLX compile/allocation paths. Updating parameters here forces us
         # to snapshot and restore model/optimizer state, which is expensive on unified-memory Macs.
         # Instead we run the real train shapes, force the loss/grads to materialize, and then reset
@@ -1124,71 +1159,66 @@ def main() -> None:
         mx.synchronize()
 
         train_loader = TokenLoader(args.train_files, log_fn=log, dataset_name=dataset_name)
-
-    train_time_ms = 0.0
-    max_wallclock_ms = 1000.0 * args.max_wallclock_seconds if args.max_wallclock_seconds > 0 else None
-    stop_after_step: int | None = None
-    last_float_val_loss: float | None = None
-    last_float_val_bpb: float | None = None
-    t0 = time.perf_counter()
-    step = 0
-    while True:
-        last_step = step == args.iterations or (stop_after_step is not None and step >= stop_after_step)
-        if last_step or (args.val_loss_every > 0 and step % args.val_loss_every == 0):
-            train_time_ms += 1000.0 * (time.perf_counter() - t0)
-            # Validation always scans the same fixed full validation split.
-            val_loss, val_bpb = eval_val(
-                args,
-                compiled_loss,
-                val_tokens,
-                base_bytes_lut,
-                has_leading_space_lut,
-                is_boundary_token_lut,
-                log_fn=log,
-            )
-            if step % 25 == 0 or last_step:
-                log(
-                    f"step:{step}/{args.iterations} val_loss:{val_loss:.4f} val_bpb:{val_bpb:.4f} "
-                    f"train_time:{train_time_ms:.0f}ms step_avg:{train_time_ms / max(step, 1):.2f}ms"
+    if not args.load_model_path:
+        t0 = time.perf_counter()
+        step = 0
+        while True:
+            last_step = step == args.iterations or (stop_after_step is not None and step >= stop_after_step)
+            if last_step or (args.val_loss_every > 0 and step % args.val_loss_every == 0):
+                train_time_ms += 1000.0 * (time.perf_counter() - t0)
+                # Validation always scans the same fixed full validation split.
+                val_loss, val_bpb = eval_val(
+                    args,
+                    compiled_loss,
+                    val_tokens,
+                    base_bytes_lut,
+                    has_leading_space_lut,
+                    is_boundary_token_lut,
+                    log_fn=log,
                 )
-            last_float_val_loss = val_loss
-            last_float_val_bpb = val_bpb
-            t0 = time.perf_counter()
-        if last_step:
-            if stop_after_step is not None and step < args.iterations:
-                log(f"stopping_early: wallclock_cap train_time:{train_time_ms:.0f}ms step:{step}/{args.iterations}")
-            break
+                if step % 25 == 0 or last_step:
+                    log(
+                        f"step:{step}/{args.iterations} val_loss:{val_loss:.4f} val_bpb:{val_bpb:.4f} "
+                        f"train_time:{train_time_ms:.0f}ms step_avg:{train_time_ms / max(step, 1):.2f}ms"
+                    )
+                last_float_val_loss = val_loss
+                last_float_val_bpb = val_bpb
+                t0 = time.perf_counter()
+            if last_step:
+                if stop_after_step is not None and step < args.iterations:
+                    log(f"stopping_early: wallclock_cap train_time:{train_time_ms:.0f}ms step:{step}/{args.iterations}")
+                break
 
-        lr_mul = args.lr_mul(step, train_time_ms + 1000.0 * (time.perf_counter() - t0))
-        step_t0 = time.perf_counter()
+            lr_mul = args.lr_mul(step, train_time_ms + 1000.0 * (time.perf_counter() - t0))
+            step_t0 = time.perf_counter()
 
-        accum: dict[str, mx.array] | None = None
-        train_loss = mx.array(0.0, dtype=mx.float32)
-        grad_scale = 1.0 / args.grad_accum_steps
-        for _ in range(args.grad_accum_steps):
-            loss, grads = loss_and_grad_chunked(args, train_loader, compiled_loss_and_grad)
-            accum = accumulate_flat_grads(accum, grads, grad_scale)
-            train_loss = train_loss + loss.astype(mx.float32) * grad_scale
-            if args.mlx_eager_eval:
-                mx.eval(train_loss, accum)  # materialize each microbatch to cap peak memory
+            accum: dict[str, mx.array] | None = None
+            train_loss = mx.array(0.0, dtype=mx.float32)
+            grad_scale = 1.0 / args.grad_accum_steps
+            for _ in range(args.grad_accum_steps):
+                loss, grads = loss_and_grad_chunked(args, train_loader, compiled_loss_and_grad)
+                accum = accumulate_flat_grads(accum, grads, grad_scale)
+                train_loss = train_loss + loss.astype(mx.float32) * grad_scale
+                if args.mlx_eager_eval:
+                    mx.eval(train_loss, accum)  # materialize each microbatch to cap peak memory
 
-        grads = tree_unflatten(list(accum.items()))
-        grads = clip_grad_tree(grads, args.grad_clip_norm)
-        train_loss_value = float(train_loss.item())
-        opt.step(model, grads, step=step, lr_mul=lr_mul)
-        mx.synchronize()
+            grads = tree_unflatten(list(accum.items()))
+            grads = clip_grad_tree(grads, args.grad_clip_norm)
+            train_loss_value = float(train_loss.item())
+            opt.step(model, grads, step=step, lr_mul=lr_mul)
+            mx.synchronize()
 
-        step_ms = 1000.0 * (time.perf_counter() - step_t0)
-        approx_train_time_ms = train_time_ms + 1000.0 * (time.perf_counter() - t0)
-        tok_s = args.train_batch_tokens / (step_ms / 1000.0)
-        step += 1
-        if args.train_log_every > 0 and (step <= 10 or step % args.train_log_every == 0 or stop_after_step is not None):
-            log(
-                f"step:{step}/{args.iterations} train_loss:{train_loss_value:.4f} "
-                f"train_time:{approx_train_time_ms:.0f}ms step_avg:{approx_train_time_ms / step:.2f}ms tok_s:{tok_s:.0f}"
-            )
-        if max_wallclock_ms is not None and stop_after_step is None and approx_train_time_ms >= max_wallclock_ms:
-            stop_after_step = step
+            step_ms = 1000.0 * (time.perf_counter() - step_t0)
+            approx_train_time_ms = train_time_ms + 1000.0 * (time.perf_counter() - t0)
+            tok_s = args.train_batch_tokens / (step_ms / 1000.0)
+            step += 1
+            if args.train_log_every > 0 and (step <= 10 or step % args.train_log_every == 0 or stop_after_step is not None):
+                log(
+                    f"step:{step}/{args.iterations} train_loss:{train_loss_value:.4f} "
+                    f"train_time:{approx_train_time_ms:.0f}ms step_avg:{approx_train_time_ms / step:.2f}ms tok_s:{tok_s:.0f}"
+                )
+            if max_wallclock_ms is not None and stop_after_step is None and approx_train_time_ms >= max_wallclock_ms:
+                stop_after_step = step
 
     # ==============================================================================
     # FINAL SERIALIZATION + QUANTIZED ROUNDTRIP EVAL

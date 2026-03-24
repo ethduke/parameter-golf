@@ -148,3 +148,32 @@
 - The quality conclusion is unresolved; the next useful step is either:
   - repeat the medium local comparison across more seeds, or
   - hold export fixed and move on to a training-side idea with more upside than export-only tuning.
+
+## Patch 6
+
+- Hypothesis: export comparisons should be done on identical trained weights; otherwise training variance contaminates the quantization conclusion.
+- Change: added `LOAD_MODEL_PATH` so the trainer can load a saved MLX `.npz`, run float eval, then export and roundtrip-eval without training.
+- Smoke test:
+  - `LOAD_MODEL_PATH=./logs/localeval_q_base_50_mlx_model.npz` with baseline export
+  - `LOAD_MODEL_PATH=./logs/localeval_q_base_50_mlx_model.npz` with `fp16_embed + int6 4..5 all`
+- Result:
+  - hook worked as intended and produced same-checkpoint export comparisons
+  - seed `1337` checkpoint:
+    - baseline export: artifact `8,653,962`, delta `+0.001584`
+    - candidate export: artifact `8,027,723`, delta `+0.002041`
+  - seed `2024` checkpoint:
+    - baseline export: artifact `8,645,529`, delta `+0.002507`
+    - candidate export: artifact `8,020,259`, delta `+0.002685`
+- Read:
+  - `fp16_embed + int6 4..5 all` consistently saves about `0.62 MB` on the medium subset.
+  - on the same trained weights, it also consistently worsens the roundtrip gap slightly relative to baseline export.
+  - this is strong enough to drop it as the current quality-leading export candidate while keeping it as a size-saving option.
+- Decision: KEEP
+
+## Updated Take
+
+- Export-only tuning has reached diminishing returns on this branch.
+- Current evidence says:
+  - baseline export is still the safer quality choice
+  - `fp16_embed + int6 4..5 all` is a size optimization, not a clear quality optimization
+- The next higher-upside move should be training-side rather than more export search.
