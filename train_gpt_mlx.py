@@ -602,14 +602,19 @@ def quantize_state_dict_int8(flat_state: dict[str, mx.array]) -> tuple[dict[str,
         ("param_count", "num_tensors", "num_float_tensors", "num_nonfloat_tensors", "baseline_tensor_bytes", "int8_payload_bytes"),
         0,
     )
+    stats["group_stats"] = {}
+    stats["mode_stats"] = {}
     for name, arr in flat_state.items():
+        baseline_bytes = int(arr.nbytes)
         stats["param_count"] += int(arr.size)
         stats["num_tensors"] += 1
-        stats["baseline_tensor_bytes"] += int(arr.nbytes)
+        stats["baseline_tensor_bytes"] += baseline_bytes
         if not mx.issubdtype(arr.dtype, mx.floating):
             stats["num_nonfloat_tensors"] += 1
             passthrough[name] = np.ascontiguousarray(np.array(arr))
-            stats["int8_payload_bytes"] += int(passthrough[name].nbytes)
+            payload_bytes = int(passthrough[name].nbytes)
+            stats["int8_payload_bytes"] += payload_bytes
+            record_quantization_stats(stats, name, "nonfloat_passthrough", baseline_bytes, payload_bytes)
             continue
 
         # Small float tensors are cheap enough to keep directly. We still downcast
@@ -617,7 +622,9 @@ def quantize_state_dict_int8(flat_state: dict[str, mx.array]) -> tuple[dict[str,
         if int(arr.size) <= INT8_KEEP_FLOAT_MAX_NUMEL:
             kept = keep_float_array(name, arr, passthrough_orig_dtypes)
             passthrough[name] = kept
-            stats["int8_payload_bytes"] += int(kept.nbytes)
+            payload_bytes = int(kept.nbytes)
+            stats["int8_payload_bytes"] += payload_bytes
+            record_quantization_stats(stats, name, "float_passthrough", baseline_bytes, payload_bytes)
             continue
 
         stats["num_float_tensors"] += 1
@@ -627,7 +634,9 @@ def quantize_state_dict_int8(flat_state: dict[str, mx.array]) -> tuple[dict[str,
         quantized[name] = q
         scales[name] = s
         dtypes[name] = str(arr.dtype).split(".")[-1]
-        stats["int8_payload_bytes"] += int(q.nbytes + s.nbytes)
+        payload_bytes = int(q.nbytes + s.nbytes)
+        stats["int8_payload_bytes"] += payload_bytes
+        record_quantization_stats(stats, name, "int8", baseline_bytes, payload_bytes)
     obj: dict[str, object] = {
         "__quant_format__": "int8_clean_per_row_v1",
         "quantized": quantized,
@@ -865,6 +874,26 @@ def summarize_parameter_groups(model: GPT) -> tuple[int, int, list[tuple[str, in
         key=lambda item: (-item[2], item[0]),
     )
     return total_params, total_bytes, sorted_groups
+
+
+def record_quantization_stats(
+    stats: dict[str, object],
+    name: str,
+    mode: str,
+    baseline_bytes: int,
+    payload_bytes: int,
+) -> None:
+    group = parameter_group_name(name)
+    group_stats = stats.setdefault("group_stats", {})
+    group_entry = group_stats.setdefault(group, {"baseline_bytes": 0, "payload_bytes": 0, "tensors": 0})
+    group_entry["baseline_bytes"] += int(baseline_bytes)
+    group_entry["payload_bytes"] += int(payload_bytes)
+    group_entry["tensors"] += 1
+
+    mode_stats = stats.setdefault("mode_stats", {})
+    mode_entry = mode_stats.setdefault(mode, {"payload_bytes": 0, "tensors": 0})
+    mode_entry["payload_bytes"] += int(payload_bytes)
+    mode_entry["tensors"] += 1
 
 
 def write_run_summary(summary_path: Path, payload: dict[str, object]) -> None:
@@ -1134,6 +1163,19 @@ def main() -> None:
         f"artifact_budget_estimate:code_bytes:{code_bytes} "
         f"quantized_model_bytes:{quant_file_bytes} total_bytes:{total_artifact_bytes}"
     )
+    for mode_name, mode_entry in sorted(
+        quant_stats["mode_stats"].items(),
+        key=lambda item: (-item[1]["payload_bytes"], item[0]),
+    ):
+        log(f"quant_mode:{mode_name} tensors:{mode_entry['tensors']} payload_bytes:{mode_entry['payload_bytes']}")
+    for group_name, group_entry in sorted(
+        quant_stats["group_stats"].items(),
+        key=lambda item: (-item[1]["payload_bytes"], item[0]),
+    )[:PARAM_GROUP_LOG_LIMIT]:
+        log(
+            f"quant_group:{group_name} tensors:{group_entry['tensors']} "
+            f"baseline_bytes:{group_entry['baseline_bytes']} payload_bytes:{group_entry['payload_bytes']}"
+        )
 
     with quant_path.open("rb") as f:
         quant_blob_disk = f.read()
@@ -1184,7 +1226,30 @@ def main() -> None:
                 "baseline_tensor_bytes": quant_stats["baseline_tensor_bytes"],
                 "file_bytes": quant_file_bytes,
                 "float_tensors_quantized": quant_stats["num_float_tensors"],
+                "group_stats": [
+                    {
+                        "baseline_bytes": entry["baseline_bytes"],
+                        "name": group_name,
+                        "payload_bytes": entry["payload_bytes"],
+                        "tensors": entry["tensors"],
+                    }
+                    for group_name, entry in sorted(
+                        quant_stats["group_stats"].items(),
+                        key=lambda item: (-item[1]["payload_bytes"], item[0]),
+                    )
+                ],
                 "int8_payload_bytes": quant_stats["int8_payload_bytes"],
+                "mode_stats": [
+                    {
+                        "name": mode_name,
+                        "payload_bytes": entry["payload_bytes"],
+                        "tensors": entry["tensors"],
+                    }
+                    for mode_name, entry in sorted(
+                        quant_stats["mode_stats"].items(),
+                        key=lambda item: (-item[1]["payload_bytes"], item[0]),
+                    )
+                ],
                 "nonfloat_tensors_passthrough": quant_stats["num_nonfloat_tensors"],
                 "raw_pickle_bytes": quant_serialized_bytes,
                 "tensor_count": quant_stats["num_tensors"],

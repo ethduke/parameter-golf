@@ -24,5 +24,22 @@
 - Smoke test result:
   - trainer completed end to end and emitted `final_int8_zlib_roundtrip_delta val_loss:+0.235367 val_bpb:+0.139135`
   - summary artifact `logs/smoke_instr_delta.summary.json` now includes `float_final` and `roundtrip_delta`
-  - updated artifact estimate: `5,098,731` bytes total (`54,552` code + `5,044,179` quantized model)
+- updated artifact estimate: `5,098,731` bytes total (`54,552` code + `5,044,179` quantized model)
 - Decision: KEEP
+
+## Patch 3
+
+- Hypothesis: before changing export policy, the trainer should expose quantized payload by tensor group and storage mode so we know which tensors actually dominate artifact bytes.
+- Smoke test command: `RUN_ID=smoke_quant_breakdown DATA_PATH=./data/datasets/fineweb10B_sp1024_smoke TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model VOCAB_SIZE=1024 ITERATIONS=1 WARMUP_STEPS=1 TRAIN_BATCH_TOKENS=8192 GRAD_ACCUM_STEPS=1 TRAIN_SEQ_LEN=256 VAL_BATCH_SIZE=65536 TRAIN_LOG_EVERY=1 PARAM_GROUP_LOG_LIMIT=8 python3 train_gpt_mlx.py`
+- Smoke test result:
+  - trainer emitted `quant_mode:*` and `quant_group:*` lines and completed roundtrip eval
+  - summary artifact `logs/smoke_quant_breakdown.summary.json` now includes `quantization.group_stats` and `quantization.mode_stats`
+  - dominant payload is matrix quantization: `quant_mode:int8 tensors:55 payload_bytes:17096704`
+  - top per-group payloads are the MLP matrices, each about `1,051,648` bytes after quantization
+- Decision: KEEP
+
+## Patch 4
+
+- Hypothesis: adding explicit export controls for fp16 embeddings and int6-equivalent quantization on a selected block range will give the MLX harness a useful first quantization search surface without changing training behavior.
+- Planned smoke test: rerun the tiny subset job with non-default export flags and verify the logs/summary show the active config, changed mode breakdown, and a completed roundtrip eval.
+- Decision: pending
