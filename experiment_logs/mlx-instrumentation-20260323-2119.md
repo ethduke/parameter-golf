@@ -15,3 +15,14 @@
   - new summary artifact written to `logs/smoke_instr_subset.summary.json`
   - artifact estimate from summary: `5,097,798` bytes total (`53,663` code + `5,044,135` quantized model)
 - Decision: KEEP
+
+## Patch 2
+
+- Hypothesis: logging the float-to-quantized validation delta explicitly will make post-quant regressions visible without manual log diffing.
+- Planned smoke test: rerun the same tiny subset job and verify a `final_int8_zlib_roundtrip_delta` line plus `float_final` and `roundtrip_delta` fields in the summary JSON.
+- Smoke test command: `RUN_ID=smoke_instr_delta DATA_PATH=./data/datasets/fineweb10B_sp1024_smoke TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model VOCAB_SIZE=1024 ITERATIONS=1 WARMUP_STEPS=1 TRAIN_BATCH_TOKENS=8192 GRAD_ACCUM_STEPS=1 TRAIN_SEQ_LEN=256 VAL_BATCH_SIZE=65536 TRAIN_LOG_EVERY=1 PARAM_GROUP_LOG_LIMIT=8 python3 train_gpt_mlx.py`
+- Smoke test result:
+  - trainer completed end to end and emitted `final_int8_zlib_roundtrip_delta val_loss:+0.235367 val_bpb:+0.139135`
+  - summary artifact `logs/smoke_instr_delta.summary.json` now includes `float_final` and `roundtrip_delta`
+  - updated artifact estimate: `5,098,731` bytes total (`54,552` code + `5,044,179` quantized model)
+- Decision: KEEP

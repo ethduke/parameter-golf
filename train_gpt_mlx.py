@@ -1043,6 +1043,8 @@ def main() -> None:
     train_time_ms = 0.0
     max_wallclock_ms = 1000.0 * args.max_wallclock_seconds if args.max_wallclock_seconds > 0 else None
     stop_after_step: int | None = None
+    last_float_val_loss: float | None = None
+    last_float_val_bpb: float | None = None
     t0 = time.perf_counter()
     step = 0
     while True:
@@ -1064,6 +1066,8 @@ def main() -> None:
                     f"step:{step}/{args.iterations} val_loss:{val_loss:.4f} val_bpb:{val_bpb:.4f} "
                     f"train_time:{train_time_ms:.0f}ms step_avg:{train_time_ms / max(step, 1):.2f}ms"
                 )
+            last_float_val_loss = val_loss
+            last_float_val_bpb = val_bpb
             t0 = time.perf_counter()
         if last_step:
             if stop_after_step is not None and step < args.iterations:
@@ -1146,14 +1150,25 @@ def main() -> None:
         log_fn=log,
     )
     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
+    q_val_loss_delta = q_val_loss - (last_float_val_loss if last_float_val_loss is not None else q_val_loss)
+    q_val_bpb_delta = q_val_bpb - (last_float_val_bpb if last_float_val_bpb is not None else q_val_bpb)
     log(f"final_int8_zlib_roundtrip val_loss:{q_val_loss:.4f} val_bpb:{q_val_bpb:.4f} eval_time:{q_eval_ms:.0f}ms")
     log(f"final_int8_zlib_roundtrip_exact val_loss:{q_val_loss:.8f} val_bpb:{q_val_bpb:.8f}")
+    if last_float_val_loss is not None and last_float_val_bpb is not None:
+        log(
+            f"final_int8_zlib_roundtrip_delta val_loss:{q_val_loss_delta:+.6f} "
+            f"val_bpb:{q_val_bpb_delta:+.6f}"
+        )
     write_run_summary(
         summary_path,
         {
             "artifact_budget_estimate_bytes": total_artifact_bytes,
             "code_bytes": code_bytes,
             "dataset_name": dataset_name,
+            "float_final": {
+                "val_bpb": last_float_val_bpb,
+                "val_loss": last_float_val_loss,
+            },
             "final_int8_roundtrip": {
                 "eval_time_ms": q_eval_ms,
                 "val_bpb": q_val_bpb,
@@ -1173,6 +1188,10 @@ def main() -> None:
                 "nonfloat_tensors_passthrough": quant_stats["num_nonfloat_tensors"],
                 "raw_pickle_bytes": quant_serialized_bytes,
                 "tensor_count": quant_stats["num_tensors"],
+            },
+            "roundtrip_delta": {
+                "val_bpb": q_val_bpb_delta,
+                "val_loss": q_val_loss_delta,
             },
             "run_id": args.run_id,
         },
