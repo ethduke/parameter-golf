@@ -233,4 +233,39 @@
 - 1. `8L x 512`, `MLP_MULT=3`, `q45` export: best `100`-step local quality so far, and slightly smaller than `7L x MLP3` on the same schedule.
 - 2. `7L x 512`, `MLP_MULT=3`, baseline export: best short-run average and still the lower-risk option on export robustness.
 - 3. baseline `9L x 512`, `MLP_MULT=2`: now clearly behind both MLP-heavy candidates on the longer local schedule.
-- Open question: whether the longer-run `8L` lead survives across more seeds, or whether the short-run multi-seed `7L` result is the better proxy for the real target regime.
+- Open question: how much the `8L x MLP3 + q45` export sensitivity matters once this direction is moved closer to the real target regime.
+
+## Longer-Run Stability Check
+
+- Goal: test whether the `8L x MLP3 + q45` lead at `100` steps survives a second seed.
+- Added runs:
+  - `7L x 512`, `MLP_MULT=3`, baseline export, seed `2024`
+  - `8L x 512`, `MLP_MULT=3`, `q45` export, seed `2024`
+- Per-seed results:
+  - `7L x MLP3`, seed `2024`:
+    - artifact `9,492,730`
+    - float `val_bpb` `2.194981`
+    - roundtrip `val_bpb` `2.196535`
+    - roundtrip delta `+0.001554`
+  - `8L x MLP3 + q45`, seed `2024`:
+    - artifact `9,393,006`
+    - float `val_bpb` `2.188816`
+    - roundtrip `val_bpb` `2.193580`
+    - roundtrip delta `+0.004764`
+- Two-seed `100`-step averages:
+  - `7L x MLP3`, baseline export:
+    - mean artifact `9,539,084`
+    - mean float `val_bpb` `2.196054`
+    - mean roundtrip `val_bpb` `2.198112`
+    - mean roundtrip delta `+0.002059`
+  - `8L x MLP3 + q45`:
+    - mean artifact `9,452,270`
+    - mean float `val_bpb` `2.189634`
+    - mean roundtrip `val_bpb` `2.194665`
+    - mean roundtrip delta `+0.005031`
+- Read:
+  - the longer-run `8L x MLP3 + q45` lead survived the second seed.
+  - across these two `100`-step seeds, `8L x MLP3 + q45` is better than `7L x MLP3` on both float and roundtrip validation while also averaging slightly smaller artifacts.
+  - the main cost is still export sensitivity: its roundtrip delta remains about `2.4x` larger than the `7L` model's.
+  - the local frontier is no longer ambiguous on longer runs: `8L x MLP3 + q45` is the lead candidate, while `7L x MLP3` remains the more conservative fallback.
+- Decision: KEEP; promote `8L x MLP3 + q45` as the default candidate for the next serious local or CUDA-port-oriented step
