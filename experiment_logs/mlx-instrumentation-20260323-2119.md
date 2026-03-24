@@ -81,5 +81,34 @@
 - Read:
   - `mlp`-only `int6` does improve the roundtrip gap a bit.
   - the improvement is small on this smoke setup and costs about `+413k` bytes relative to quantizing all matrices in the same layer range.
-  - the selector is still worth keeping because it creates a clean quality/size tradeoff instead of forcing one coarse policy.
+- the selector is still worth keeping because it creates a clean quality/size tradeoff instead of forcing one coarse policy.
 - Decision: KEEP
+
+## Export Sweep 2
+
+- Goal: narrow the promising region around `fp16_embed=1` by shrinking the `int6` range and comparing `all` vs `mlp`.
+- Results:
+  - `fp16` only: artifact `5,517,230`, roundtrip `val_bpb` `11.135734`
+  - `fp16 + int6 3..5 all`: artifact `4,712,102`, roundtrip `val_bpb` `11.136719`
+  - `fp16 + int6 3..4 all`: artifact `4,983,028`, roundtrip `val_bpb` `11.136491`
+  - `fp16 + int6 4..5 all`: artifact `4,982,794`, roundtrip `val_bpb` `11.133815`
+  - `fp16 + int6 4..4 all`: artifact `5,248,980`, roundtrip `val_bpb` `11.136588`
+  - `fp16 + int6 3..4 mlp`: artifact `5,256,329`, roundtrip `val_bpb` `11.135497`
+  - `fp16 + int6 4..5 mlp`: artifact `5,255,275`, roundtrip `val_bpb` `11.136167`
+  - `fp16 + int6 4..4 mlp`: artifact `5,387,290`, roundtrip `val_bpb` `11.136056`
+- Read:
+  - the best config in this sweep was `fp16_embed=1`, `int6` on layers `4..5`, target `all`.
+  - that beat `fp16`-only on both size and roundtrip quality: about `-534k` bytes and slightly lower roundtrip `val_bpb`.
+  - shrinking to a single layer or using `mlp`-only lost most of the benefit.
+
+## Export Probe 1
+
+- Goal: test whether the `4..5 all` win came from just layer `5` or from attention-only quantization.
+- Results:
+  - `fp16 + int6 5..5 all`: artifact `5,249,905`, roundtrip `val_bpb` `11.135760`
+  - `fp16 + int6 5..5 mlp`: artifact `5,387,359`, roundtrip `val_bpb` `11.134498`
+  - `fp16 + int6 4..5 attn`: artifact `5,248,562`, roundtrip `val_bpb` `11.133426`
+- Read:
+  - `4..5 attn` slightly improved roundtrip quality further, but gave back about `+266k` bytes versus `4..5 all`.
+  - `5..5 all` was not enough to preserve the `4..5 all` tradeoff.
+  - current best balanced export candidate on the smoke subset is still `fp16_embed=1`, `int6` on layers `4..5`, target `all`.
