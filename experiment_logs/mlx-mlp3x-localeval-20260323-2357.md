@@ -393,3 +393,38 @@
   - even with the larger roundtrip delta, the `8L` model's absolute roundtrip quality is far better than the `7L` result here.
   - the artifact comparison also flipped in `8L`'s favor on this run, likely because the compressed payload size is sensitive to the learned weights rather than just the raw parameter count.
 - Decision: KEEP; `8L x 512`, `MLP_MULT=3`, baseline export remains the default local candidate and looks stronger, not weaker, at the longer schedule
+
+## Longer-Schedule Seed Check
+
+- Goal: test whether the strong `200`-step `8L` result survives a second seed and compare it directly against `7L` on the same schedule.
+- Added runs:
+  - `8L x 512`, `MLP_MULT=3`, baseline export, seed `2024`
+  - `7L x 512`, `MLP_MULT=3`, baseline export, seed `2024`
+- Seed `2024` results:
+  - `8L x MLP3`, baseline export:
+    - artifact `10,369,998`
+    - float `val_bpb` `2.316395`
+    - roundtrip `val_bpb` `2.320305`
+    - roundtrip delta `+0.003910`
+  - `7L x MLP3`, baseline export:
+    - artifact `10,229,696`
+    - float `val_bpb` `2.360039`
+    - roundtrip `val_bpb` `2.359558`
+    - roundtrip delta `-0.000481`
+- Two-seed `200`-step averages:
+  - `8L x MLP3`, baseline export:
+    - mean artifact `9,848,792`
+    - mean float `val_bpb` `2.240457`
+    - mean roundtrip `val_bpb` `2.248202`
+    - mean roundtrip delta `+0.007745`
+  - `7L x MLP3`, baseline export:
+    - mean artifact `10,040,320`
+    - mean float `val_bpb` `2.369251`
+    - mean roundtrip `val_bpb` `2.368387`
+    - mean roundtrip delta `-0.000864`
+- Read:
+  - the large `200`-step quality gap in favor of `8L x MLP3` survives the second seed.
+  - `7L x MLP3` remains more export-robust on this protocol, but its absolute quality is now clearly behind.
+  - average artifact size at `200` steps is also slightly better for `8L`, so the current local winner is not paying a byte penalty for the extra layer depth on these trained checkpoints.
+  - the real remaining concern is no longer model ranking; it is export sensitivity on the stronger `8L` checkpoints, where roundtrip degradation is still materially larger than on `7L`.
+- Decision: KEEP; `8L x 512`, `MLP_MULT=3`, baseline export remains the default candidate, and export-policy refinement is now the highest-value next step
