@@ -61,3 +61,39 @@
 - `9L x MLP3` is a clean reject.
 - `8L x MLP3` is the first MLP-heavier variant that looks genuinely promising in this MLX harness.
 - Next useful follow-up: test whether `8L x MLP3` still looks best once export policy is fixed and whether a nearby point such as `8L x MLP2.5-2.75` or `7L x MLP3` is an even better size/quality tradeoff.
+
+## Patch 1
+
+- Change: add `MLP_HIDDEN_DIM` so local ablations can probe non-integer MLP widths without touching model code again.
+- Reason: the promising region now sits between baseline `2x` and `3x` MLP width, and integer-only jumps are too coarse.
+- Decision: KEEP
+
+## Run 3
+
+- Hypothesis: `8L` with explicit `MLP_HIDDEN_DIM=1280` (2.5x) might preserve most of the `8L x MLP3` quality gain while giving back some bytes.
+- Result:
+  - `8L x MLP3` reference:
+    - params `19,417,152`
+    - artifact `9,780,000`
+    - float `val_bpb` `2.518481`
+    - roundtrip `val_bpb` `2.519009`
+    - roundtrip delta `+0.000528`
+    - step time about `0.86s`
+  - new run (`8L`, `MLP_HIDDEN_DIM=1280`):
+    - params `17,320,000`
+    - artifact `8,674,206`
+    - float `val_bpb` `2.540489`
+    - roundtrip `val_bpb` `2.541212`
+    - roundtrip delta `+0.000722`
+    - step time about `0.95s`
+- Read:
+  - the midpoint variant improves over the original `9L x MLP2` baseline, but it does not beat `8L x MLP3`.
+  - `8L x MLP3` remains clearly stronger on both float and roundtrip validation, and is even faster in this local protocol.
+  - the `1280` hidden size does buy back about `1.1 MB` of artifact size, so it is a viable size-aware fallback, not the lead candidate.
+- Decision: KEEP as secondary point, not primary
+
+## Updated Take
+
+- Primary local candidate on this branch: `8L x 512`, `MLP_MULT=3`.
+- Secondary size-aware fallback: `8L x 512`, `MLP_HIDDEN_DIM=1280`.
+- Next useful follow-up: test `7L x MLP3` or an `8L` hidden size between `1280` and `1536` if we want to keep trading bytes against quality.
