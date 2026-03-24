@@ -47,6 +47,22 @@
   - trainer emitted `quant_config:fp16_embed:True int6_layer_start:3 int6_layer_end:5`
   - mode breakdown changed as expected: `int8` tensors `36`, `int6` tensors `18`, `fp16_embed` tensors `1`
   - summary artifact `logs/smoke_quant_controls.summary.json` includes `quantization.config`
-  - roundtrip eval completed with `val_bpb` delta `+0.121961`
-  - artifact estimate under this config was `4,711,978` bytes total on the smoke subset
+- roundtrip eval completed with `val_bpb` delta `+0.121961`
+- artifact estimate under this config was `4,711,978` bytes total on the smoke subset
 - Decision: KEEP
+
+## Export Sweep 1
+
+- Goal: compare the first export-policy knobs on a fixed tiny real-format subset after 1 train step.
+- Shared command shape: `DATA_PATH=./data/datasets/fineweb10B_sp1024_smoke TOKENIZER_PATH=./data/tokenizers/fineweb_1024_bpe.model VOCAB_SIZE=1024 ITERATIONS=1 WARMUP_STEPS=1 TRAIN_BATCH_TOKENS=8192 GRAD_ACCUM_STEPS=1 TRAIN_SEQ_LEN=256 VAL_BATCH_SIZE=65536 TRAIN_LOG_EVERY=1 PARAM_GROUP_LOG_LIMIT=8 python3 train_gpt_mlx.py`
+- Results:
+  - `sweep_q_base`: artifact `5,104,521`, roundtrip `val_bpb` `11.152743`, delta `+0.137362`
+  - `sweep_q_fp16embed`: artifact `5,517,230`, roundtrip `val_bpb` `11.135734`, delta `+0.120483`
+  - `sweep_q_int6_3_5`: artifact `4,300,280`, roundtrip `val_bpb` `11.151848`, delta `+0.137277`
+  - `sweep_q_fp16embed_int6_3_5`: artifact `4,712,102`, roundtrip `val_bpb` `11.136719`, delta `+0.122508`
+  - `sweep_q_int6_all`: artifact `2,687,773`, roundtrip `val_bpb` `11.157001`, delta `+0.143632`
+- Read:
+  - `fp16` embeddings help the roundtrip gap meaningfully, but cost about `+412k` bytes on this smoke setup.
+  - mid-layer `int6` saves about `-804k` bytes with almost no extra roundtrip damage versus the baseline export.
+  - all-layer `int6` compresses much harder, but degrades the roundtrip gap the most in this sweep.
+- Next candidate: try `fp16` embeddings plus a narrower `int6` slice, or restrict `int6` to MLP weights only instead of all matrices in a layer range.
