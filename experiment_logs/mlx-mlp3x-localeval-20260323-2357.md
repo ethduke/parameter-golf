@@ -594,3 +594,31 @@
   - unlike some of the earlier small-proxy longer runs, the roundtrip degradation here stays small rather than blowing up.
   - this is now the strongest single local result on the branch, because it combines the harder proxy with a longer schedule and still stays well under the `16 MB` budget.
 - Decision: KEEP; `8L x 512`, `MLP_MULT=3`, baseline export remains the default candidate, and the next check should be the matched `7L` run on the same full-shard `200`-step schedule
+
+## Paired Longer Full-Shard Comparison
+
+- Goal: run the matched `7L` control on the same full-shard `200`-step schedule so the stronger `8L` result has a direct comparison point.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=200`
+  - `TRAIN_BATCH_TOKENS=32768`
+  - `TRAIN_SEQ_LEN=256`
+  - `VAL_BATCH_SIZE=65536`
+  - seed `1337`
+- Results:
+  - `8L x 512`, `MLP_MULT=3`, baseline export:
+    - artifact `11,157,651`
+    - float `val_bpb` `2.071853`
+    - roundtrip `val_bpb` `2.073611`
+    - roundtrip delta `+0.001758`
+  - `7L x 512`, `MLP_MULT=3`, baseline export:
+    - artifact `10,093,519`
+    - float `val_bpb` `2.085779`
+    - roundtrip `val_bpb` `2.088423`
+    - roundtrip delta `+0.002643`
+- Read:
+  - the harder-proxy longer-schedule comparison still favors `8L x MLP3`.
+  - the quality margin is now clear on the strongest local protocol so far: about `0.014` float `val_bpb` and `0.015` roundtrip `val_bpb` in favor of `8L`.
+  - `8L` is not only better in absolute quality; on this run it also has the smaller roundtrip delta.
+  - the cost is about `1.06 MB` more artifact bytes, which is still far below the `16 MB` cap.
+- Decision: KEEP; `8L x 512`, `MLP_MULT=3`, baseline export remains the default local candidate on the strongest protocol tested so far
