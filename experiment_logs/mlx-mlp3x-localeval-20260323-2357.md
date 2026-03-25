@@ -468,10 +468,10 @@
 
 ## Current Working Read
 
-- 1. `8L x 512`, `MLP_MULT=3`, `fp16_embed`: best current local pairing on the trained `200`-step checkpoints.
-- 2. `8L x 512`, `MLP_MULT=3`, baseline export: nearly tied, but slightly worse on roundtrip quality.
-- 3. `7L x 512`, `MLP_MULT=3`, baseline export: fallback with gentler export behavior, but clearly behind on absolute quality at `200` steps.
-- Open question: whether the `8L` lead survives when the local proxy is made harder, either with a larger subset or a closer-to-target training regime.
+- 1. `8L x 512`, `MLP_MULT=3`, baseline export: best current pairing on the harder full-shard proxy after the export-only re-check.
+- 2. `8L x 512`, `MLP_MULT=3`, `fp16_embed`: still useful on the smaller proxy, but not the better export on full-shard.
+- 3. `7L x 512`, `MLP_MULT=3`, baseline export: fallback with similar roundtrip robustness, but worse absolute quality.
+- Open question: whether the `8L` lead survives on a longer schedule over the harder full-shard proxy.
 
 ## Full-Shard Check
 
@@ -535,3 +535,40 @@
   - roundtrip robustness is effectively tied on the harder proxy, so the current local preference for `8L` is no longer relying on a quality-vs-export tradeoff.
   - the main open question on full-shard is now not model ranking but whether `fp16_embed` is actually the best export for the winning `8L` checkpoints.
 - Decision: KEEP; `8L x 512`, `MLP_MULT=3`, `fp16_embed` remains the default local candidate on the harder proxy
+
+## Export Re-check On Full-Shard `8L` Checkpoints
+
+- Goal: verify whether `fp16_embed` is actually the right export for the winning `8L x MLP3` checkpoints on the harder full-shard proxy.
+- Export-only comparisons on the same trained `8L` full-shard checkpoints:
+  - seed `1337`:
+    - baseline export:
+      - artifact `10,336,032`
+      - roundtrip `val_bpb` `2.252926`
+      - roundtrip delta `+0.002035`
+    - `fp16_embed` export:
+      - artifact `10,688,612`
+      - roundtrip `val_bpb` `2.252889`
+      - roundtrip delta `+0.001998`
+  - seed `2024`:
+    - baseline export:
+      - artifact `10,220,396`
+      - roundtrip `val_bpb` `2.253769`
+      - roundtrip delta `+0.002186`
+    - `fp16_embed` export:
+      - artifact `10,578,413`
+      - roundtrip `val_bpb` `2.253833`
+      - roundtrip delta `+0.002250`
+- Two-seed full-shard averages for `8L x MLP3`:
+  - baseline export:
+    - mean artifact `10,278,214`
+    - mean roundtrip `val_bpb` `2.253347`
+    - mean roundtrip delta `+0.002110`
+  - `fp16_embed` export:
+    - mean artifact `10,633,512`
+    - mean roundtrip `val_bpb` `2.253361`
+    - mean roundtrip delta `+0.002124`
+- Read:
+  - on the harder full-shard proxy, baseline export and `fp16_embed` are effectively tied.
+  - the tiny average edge actually goes to baseline export, while also saving about `0.36 MB`.
+  - that means the earlier `fp16_embed` preference looks specific to the smaller proxy, not a robust win on the harder local protocol.
+- Decision: REVISE the harder-proxy default export back to baseline for `8L x 512`, `MLP_MULT=3`
