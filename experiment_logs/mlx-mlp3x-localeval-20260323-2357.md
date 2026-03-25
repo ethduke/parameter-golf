@@ -622,3 +622,35 @@
   - `8L` is not only better in absolute quality; on this run it also has the smaller roundtrip delta.
   - the cost is about `1.06 MB` more artifact bytes, which is still far below the `16 MB` cap.
 - Decision: KEEP; `8L x 512`, `MLP_MULT=3`, baseline export remains the default local candidate on the strongest protocol tested so far
+
+## Longer Full-Shard Seed Check
+
+- Goal: test whether the paired full-shard `200`-step result survives a second seed on the same strongest local protocol.
+- Seed `2024` results:
+  - `7L x 512`, `MLP_MULT=3`, baseline export:
+    - artifact `10,372,370`
+    - float `val_bpb` `2.086906`
+    - roundtrip `val_bpb` `2.088153`
+    - roundtrip delta `+0.001247`
+  - `8L x 512`, `MLP_MULT=3`, baseline export:
+    - artifact `10,634,342`
+    - float `val_bpb` `2.050867`
+    - roundtrip `val_bpb` `2.054471`
+    - roundtrip delta `+0.003604`
+- Two-seed full-shard `200`-step averages:
+  - `7L x MLP3`, baseline export:
+    - mean artifact `10,232,944`
+    - mean float `val_bpb` `2.086343`
+    - mean roundtrip `val_bpb` `2.088288`
+    - mean roundtrip delta `+0.001945`
+  - `8L x MLP3`, baseline export:
+    - mean artifact `10,895,996`
+    - mean float `val_bpb` `2.061360`
+    - mean roundtrip `val_bpb` `2.064041`
+    - mean roundtrip delta `+0.002681`
+- Read:
+  - the `8L x MLP3` lead survives the second seed on the strongest local protocol too.
+  - averaged over two full-shard `200`-step seeds, `8L` is better by about `0.025` float `val_bpb` and `0.024` roundtrip `val_bpb`.
+  - the price is about `0.66 MB` more artifact bytes, still comfortably below the `16 MB` cap.
+  - `7L` keeps a somewhat gentler roundtrip delta, but the absolute quality gap is now large enough that the ranking itself does not look ambiguous anymore.
+- Decision: KEEP; `8L x 512`, `MLP_MULT=3`, baseline export is the clear local leader on the strongest protocol tested so far
