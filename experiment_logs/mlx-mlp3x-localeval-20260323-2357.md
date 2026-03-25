@@ -572,3 +572,25 @@
   - the tiny average edge actually goes to baseline export, while also saving about `0.36 MB`.
   - that means the earlier `fp16_embed` preference looks specific to the smaller proxy, not a robust win on the harder local protocol.
 - Decision: REVISE the harder-proxy default export back to baseline for `8L x 512`, `MLP_MULT=3`
+
+## Longer Full-Shard Check
+
+- Goal: raise the harder proxy to a less toy training budget by pushing the winning `8L` full-shard configuration to `200` steps.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=200`
+  - `TRAIN_BATCH_TOKENS=32768`
+  - `TRAIN_SEQ_LEN=256`
+  - `VAL_BATCH_SIZE=65536`
+  - seed `1337`
+  - config `8L x 512`, `MLP_MULT=3`, baseline export
+- Result:
+  - artifact `11,157,651`
+  - float `val_bpb` `2.071853`
+  - roundtrip `val_bpb` `2.073611`
+  - roundtrip delta `+0.001758`
+- Read:
+  - the full-shard `8L` model improves materially when given the longer schedule.
+  - unlike some of the earlier small-proxy longer runs, the roundtrip degradation here stays small rather than blowing up.
+  - this is now the strongest single local result on the branch, because it combines the harder proxy with a longer schedule and still stays well under the `16 MB` budget.
+- Decision: KEEP; `8L x 512`, `MLP_MULT=3`, baseline export remains the default candidate, and the next check should be the matched `7L` run on the same full-shard `200`-step schedule
