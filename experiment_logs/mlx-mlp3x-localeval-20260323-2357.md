@@ -754,3 +754,24 @@
   - compared with `8L x MLP3` on the same protocol, it saves about `0.11 MB` but loses about `0.0036` float `val_bpb` and `0.0037` roundtrip `val_bpb`.
   - that is a real tradeoff, not a free improvement, so it is not strong enough to justify promotion or even a second-seed confirmation right now.
 - Decision: KEEP as a secondary size-aware point, but retain `8L x MLP3` as the lead
+
+## Hard-Proxy `9L x MLP3` Re-check
+
+- Goal: verify whether the earlier rejection of `9L x 512`, `MLP_MULT=3` still holds on the harder full-shard proxy.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=32768`
+  - `TRAIN_SEQ_LEN=256`
+  - `VAL_BATCH_SIZE=65536`
+  - seed `1337`
+- Result:
+  - artifact `11,011,040`
+  - float `val_bpb` `2.274552`
+  - roundtrip `val_bpb` `2.278143`
+  - roundtrip delta `+0.003591`
+- Read:
+  - the harder full-shard proxy does not rescue `9L x MLP3`.
+  - it is materially worse than the current `8L x MLP3` frontier on both quality and bytes.
+  - this confirms that adding the extra layer back while keeping the wider MLP is not the direction to pursue further.
+- Decision: REJECT
