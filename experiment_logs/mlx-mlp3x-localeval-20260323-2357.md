@@ -654,3 +654,40 @@
   - the price is about `0.66 MB` more artifact bytes, still comfortably below the `16 MB` cap.
   - `7L` keeps a somewhat gentler roundtrip delta, but the absolute quality gap is now large enough that the ranking itself does not look ambiguous anymore.
 - Decision: KEEP; `8L x 512`, `MLP_MULT=3`, baseline export is the clear local leader on the strongest protocol tested so far
+
+## Export Re-check On Full-Shard `200`-Step `8L` Checkpoints
+
+- Goal: verify whether `fp16_embed` improves the strongest local `8L` checkpoints, or whether baseline export remains the better choice even at the longer full-shard schedule.
+- Export-only comparisons on the same trained `8L` full-shard `200`-step checkpoints:
+  - seed `1337`:
+    - baseline export:
+      - artifact `11,157,651`
+      - roundtrip `val_bpb` `2.073611`
+      - roundtrip delta `+0.001758`
+    - `fp16_embed` export:
+      - artifact `11,497,192`
+      - roundtrip `val_bpb` `2.073687`
+      - roundtrip delta `+0.001834`
+  - seed `2024`:
+    - baseline export:
+      - artifact `10,634,342`
+      - roundtrip `val_bpb` `2.054471`
+      - roundtrip delta `+0.003604`
+    - `fp16_embed` export:
+      - artifact `10,986,549`
+      - roundtrip `val_bpb` `2.054405`
+      - roundtrip delta `+0.003539`
+- Two-seed full-shard `200`-step averages for `8L x MLP3`:
+  - baseline export:
+    - mean artifact `10,895,996`
+    - mean roundtrip `val_bpb` `2.064041`
+    - mean roundtrip delta `+0.002681`
+  - `fp16_embed` export:
+    - mean artifact `11,241,870`
+    - mean roundtrip `val_bpb` `2.064046`
+    - mean roundtrip delta `+0.002686`
+- Read:
+  - on the strongest local protocol, `fp16_embed` is effectively a wash.
+  - the tiny average edge stays with baseline export, while also saving about `0.35 MB`.
+  - this makes the export recommendation consistent across the harder full-shard proxy: baseline export is the right default for the winning `8L` model.
+- Decision: KEEP baseline export as the default for `8L x 512`, `MLP_MULT=3` on the strongest local protocol
