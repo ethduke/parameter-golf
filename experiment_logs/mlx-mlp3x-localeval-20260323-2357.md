@@ -732,3 +732,25 @@
   - averaged over two full-shard `100`-step seeds, this point is clearly worse than the current `8L x MLP3` frontier.
   - the big artifact drop on seed `2024` is not a free win; it came with a large quality regression.
 - Decision: REJECT as the new default; keep `8L hidden=1408` only as evidence that aggressive trimming becomes unstable on the harder proxy
+
+## Milder Size-Trim Check
+
+- Goal: test a smaller cut from the winning `8L x MLP3` point to find out whether there is a gentler trim boundary than `1408`.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=32768`
+  - `TRAIN_SEQ_LEN=256`
+  - `VAL_BATCH_SIZE=65536`
+  - seed `1337`
+  - config `8L x 512`, `MLP_HIDDEN_DIM=1472`, baseline export
+- Result:
+  - artifact `10,311,217`
+  - float `val_bpb` `2.247205`
+  - roundtrip `val_bpb` `2.249639`
+  - roundtrip delta `+0.002434`
+- Read:
+  - this is much better behaved than the `1408` trim, but it still does not beat the current `8L x MLP3` full-shard result.
+  - compared with `8L x MLP3` on the same protocol, it saves about `0.11 MB` but loses about `0.0036` float `val_bpb` and `0.0037` roundtrip `val_bpb`.
+  - that is a real tradeoff, not a free improvement, so it is not strong enough to justify promotion or even a second-seed confirmation right now.
+- Decision: KEEP as a secondary size-aware point, but retain `8L x MLP3` as the lead
