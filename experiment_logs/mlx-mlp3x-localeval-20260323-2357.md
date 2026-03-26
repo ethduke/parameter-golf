@@ -775,3 +775,25 @@
   - it is materially worse than the current `8L x MLP3` frontier on both quality and bytes.
   - this confirms that adding the extra layer back while keeping the wider MLP is not the direction to pursue further.
 - Decision: REJECT
+
+## Narrower Size-Trim Check
+
+- Goal: test an even milder trim than `1472` to see whether there is a narrow quality/size sweet spot just below the winning `MLP3` setting.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=32768`
+  - `TRAIN_SEQ_LEN=256`
+  - `VAL_BATCH_SIZE=65536`
+  - seed `1337`
+  - config `8L x 512`, `MLP_HIDDEN_DIM=1504`, baseline export
+- Result:
+  - artifact `10,411,128`
+  - float `val_bpb` `2.247331`
+  - roundtrip `val_bpb` `2.249236`
+  - roundtrip delta `+0.001905`
+- Read:
+  - this is a cleaner compromise than `1472`: it saves about `0.28 MB` relative to `8L x MLP3` while keeping the roundtrip gap under `0.002`.
+  - it still does not beat the full `MLP3` point on absolute quality, losing about `0.0036` float `val_bpb` and `0.0037` roundtrip `val_bpb` on the same protocol.
+  - so it is a legitimate size-aware fallback inside the `8L` family, but not the new lead.
+- Decision: KEEP as the best trimmed `8L` fallback so far, but retain `8L x 512`, `MLP_MULT=3` as the lead
