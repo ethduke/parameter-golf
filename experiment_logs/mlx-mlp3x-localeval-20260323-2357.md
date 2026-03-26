@@ -713,3 +713,22 @@
   - on the full-shard `100`-step proxy, `8L hidden=1408` beats the current `8L x MLP3` result on both float and roundtrip quality while also saving about `0.24 MB` versus baseline-export `8L x MLP3`.
   - it also improves the roundtrip delta, so this is not just a bytes trade; it is a better quality/size point on this protocol.
 - Decision: KEEP as a new frontier point; confirm with another seed before promoting it over `8L x MLP3` globally
+
+## Size-Trim Seed Check
+
+- Goal: test whether the promising `8L hidden=1408` full-shard result survives a second seed.
+- Seed `2024` result:
+  - artifact `8,290,997`
+  - float `val_bpb` `2.367439`
+  - roundtrip `val_bpb` `2.373193`
+  - roundtrip delta `+0.005754`
+- Two-seed averages for `8L hidden=1408`:
+  - mean artifact `9,194,100`
+  - mean float `val_bpb` `2.306581`
+  - mean roundtrip `val_bpb` `2.310232`
+  - mean roundtrip delta `+0.003651`
+- Read:
+  - the first-seed win for `8L hidden=1408` does not survive a second seed.
+  - averaged over two full-shard `100`-step seeds, this point is clearly worse than the current `8L x MLP3` frontier.
+  - the big artifact drop on seed `2024` is not a free win; it came with a large quality regression.
+- Decision: REJECT as the new default; keep `8L hidden=1408` only as evidence that aggressive trimming becomes unstable on the harder proxy
