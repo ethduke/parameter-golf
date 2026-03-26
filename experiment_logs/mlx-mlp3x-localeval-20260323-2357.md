@@ -691,3 +691,25 @@
   - the tiny average edge stays with baseline export, while also saving about `0.35 MB`.
   - this makes the export recommendation consistent across the harder full-shard proxy: baseline export is the right default for the winning `8L` model.
 - Decision: KEEP baseline export as the default for `8L x 512`, `MLP_MULT=3` on the strongest local protocol
+
+## Size-Trim Check
+
+- Goal: test whether the winning `8L` family can give back some MLP width without losing its full-shard edge.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=32768`
+  - `TRAIN_SEQ_LEN=256`
+  - `VAL_BATCH_SIZE=65536`
+  - seed `1337`
+  - config `8L x 512`, `MLP_HIDDEN_DIM=1408`, baseline export
+- Result:
+  - artifact `10,097,204`
+  - float `val_bpb` `2.245723`
+  - roundtrip `val_bpb` `2.247271`
+  - roundtrip delta `+0.001548`
+- Read:
+  - this is the first size-trimmed `8L` result that clearly matters.
+  - on the full-shard `100`-step proxy, `8L hidden=1408` beats the current `8L x MLP3` result on both float and roundtrip quality while also saving about `0.24 MB` versus baseline-export `8L x MLP3`.
+  - it also improves the roundtrip delta, so this is not just a bytes trade; it is a better quality/size point on this protocol.
+- Decision: KEEP as a new frontier point; confirm with another seed before promoting it over `8L x MLP3` globally
