@@ -793,7 +793,8 @@
   - roundtrip `val_bpb` `2.249236`
   - roundtrip delta `+0.001905`
 - Read:
-  - this is a cleaner compromise than `1472`: it saves about `0.28 MB` relative to `8L x MLP3` while keeping the roundtrip gap under `0.002`.
-  - it still does not beat the full `MLP3` point on absolute quality, losing about `0.0036` float `val_bpb` and `0.0037` roundtrip `val_bpb` on the same protocol.
-  - so it is a legitimate size-aware fallback inside the `8L` family, but not the new lead.
-- Decision: KEEP as the best trimmed `8L` fallback so far, but retain `8L x 512`, `MLP_MULT=3` as the lead
+  - this is a cleaner compromise than `1472`, and it does more than just save bytes.
+  - against the current full-shard `100`-step `8L x MLP3` point, it improves float `val_bpb` by about `0.0036`, improves roundtrip `val_bpb` by about `0.0037`, improves roundtrip delta slightly, and saves about `0.28 MB` versus the training-run `fp16_embed` export path.
+  - even against the export-only baseline-export re-check on the same `8L x MLP3` checkpoint, it is still better on float and roundtrip quality while staying only about `75 KB` larger.
+  - this makes `1504` the first trimmed `8L` point that may actually displace `MLP3`, not just act as a fallback.
+- Decision: KEEP as a new frontier candidate; confirm with a second seed before promoting it over `8L x 512`, `MLP_MULT=3`
