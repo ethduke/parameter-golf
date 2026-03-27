@@ -798,3 +798,22 @@
   - even against the export-only baseline-export re-check on the same `8L x MLP3` checkpoint, it is still better on float and roundtrip quality while staying only about `75 KB` larger.
   - this makes `1504` the first trimmed `8L` point that may actually displace `MLP3`, not just act as a fallback.
 - Decision: KEEP as a new frontier candidate; confirm with a second seed before promoting it over `8L x 512`, `MLP_MULT=3`
+
+## Narrower Size-Trim Seed Check
+
+- Goal: test whether the promising `8L hidden=1504` full-shard result survives a second seed.
+- Seed `2024` result:
+  - artifact `8,149,608`
+  - float `val_bpb` `2.435804`
+  - roundtrip `val_bpb` `2.441595`
+  - roundtrip delta `+0.005790`
+- Two-seed averages for `8L hidden=1504`:
+  - mean artifact `9,280,368`
+  - mean float `val_bpb` `2.341567`
+  - mean roundtrip `val_bpb` `2.345415`
+  - mean roundtrip delta `+0.003848`
+- Read:
+  - the `1504` point does not survive a second seed either.
+  - like the `1408` trim, it can look excellent on one seed and collapse on another, which makes it unsafe to promote as the new local leader.
+  - the low artifact on seed `2024` comes with a large quality regression, so this is not a genuine free-compression result.
+- Decision: REJECT as the new default; keep `8L x 512`, `MLP_MULT=3`, baseline export as the lead
