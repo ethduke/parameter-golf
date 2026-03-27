@@ -1037,3 +1037,71 @@
   - the calibrated export is microscopically worse than baseline on the stronger proxy and slightly larger in bytes because the code path adds complexity without reducing payload size.
   - so this diagonal-Hessian GPTQ-lite variant does not justify staying in the trainer as a default or active branch direction.
 - Decision: REJECT the current GPTQ-lite calibration line; revert the trainer back to baseline before moving on
+
+## MTP-Lite Smoke Test
+
+- Goal: test a parameter-free multi-token-prediction auxiliary loss before making the trainer more complex or adding extra export-time parameters.
+- Setup:
+  - `MTP_TOKENS=1`
+  - `MTP_WEIGHT=0.5`
+  - same one-step smoke protocol as the earlier instrumentation runs
+- Result:
+  - artifact `5,105,159`
+  - float `val_bpb` `10.661517`
+  - roundtrip `val_bpb` `10.799289`
+  - roundtrip delta `+0.137772`
+- Baseline smoke comparison:
+  - baseline artifact `5,098,731`
+  - float `val_bpb` `11.015049`
+  - roundtrip `val_bpb` `11.154153`
+  - roundtrip delta `+0.139104`
+- Read:
+  - the auxiliary-loss plumbing works and does not change model parameter count.
+  - on the tiny smoke proxy, this looked surprisingly strong and clearly deserved one real run.
+- Decision: REVISE on a real `localeval` comparison before trusting the smoke signal
+
+## MTP-Lite Localeval Probe
+
+- Goal: test whether the promising smoke result survives a real local comparison on the current `8L x 512`, `MLP_MULT=3` leader.
+- Setup:
+  - config `8L x 512`, `MLP_MULT=3`, baseline export
+  - `MTP_TOKENS=1`
+  - `MTP_WEIGHT=0.5`
+  - `50` steps on `fineweb10B_sp1024_localeval`
+- Result:
+  - artifact `11,064,774`
+  - float `val_bpb` `3.118047`
+  - roundtrip `val_bpb` `3.117746`
+  - roundtrip delta `-0.000301`
+- Baseline comparison on the same local protocol:
+  - baseline artifact `9,780,000`
+  - float `val_bpb` `2.518481`
+  - roundtrip `val_bpb` `2.519009`
+  - roundtrip delta `+0.000528`
+- Read:
+  - the smoke result does not transfer at all.
+  - this is a very large quality regression versus the current local leader, even though the exported model shape is unchanged.
+  - the most likely explanation is that the auxiliary loss is overweighted rather than that the concept is impossible, so one lower-weight follow-up is the maximum reasonable retry.
+- Decision: REVISE once with a much smaller auxiliary weight
+
+## MTP-Lite Weight Follow-up
+
+- Goal: check whether the MTP-lite idea is salvageable with a much smaller auxiliary weight instead of rejecting it after one over-regularized run.
+- Setup:
+  - config `8L x 512`, `MLP_MULT=3`, baseline export
+  - `MTP_TOKENS=1`
+  - `MTP_WEIGHT=0.1`
+  - `50` steps on `fineweb10B_sp1024_localeval`
+- Result:
+  - artifact `11,132,551`
+  - float `val_bpb` `2.830906`
+  - roundtrip `val_bpb` `2.831513`
+  - roundtrip delta `+0.000608`
+- Comparison:
+  - `MTP_WEIGHT=0.5`: roundtrip `3.117746`
+  - baseline `8L x 512`, `MLP_MULT=3`: roundtrip `2.519009`
+- Read:
+  - lowering the auxiliary weight helps a lot relative to the first MTP-lite run, but it is still clearly worse than the established baseline.
+  - this means the current parameter-free MTP-lite variant is not the kind of candidate that deserves a GPU follow-up yet.
+  - the idea is therefore not dead in theory, but this implementation is a reject on the current branch.
+- Decision: REJECT the current MTP-lite line; revert the trainer back to baseline
