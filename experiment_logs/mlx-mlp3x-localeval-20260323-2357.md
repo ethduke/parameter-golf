@@ -856,3 +856,23 @@
   - the smaller block size is worse than the already-bad `128` variant.
   - at least on the current strongest checkpoint, this rotation path is not improving quantization quality and is not helping bytes either.
 - Decision: REJECT `hadamard_block=64`; kill the Hadamard line for this branch
+
+## MSE Clip-Search Export Check
+
+- Goal: test a small GPTQ-lite-inspired export refinement by searching a short grid of clip scales instead of using one fixed percentile clip.
+- Setup:
+  - export-only on `fullshard_8l_mlp3x_200`
+  - `QUANT_CLIP_SEARCH_STEPS=5`
+- Result:
+  - artifact `11,163,478`
+  - roundtrip `val_bpb` `2.073617`
+  - roundtrip delta `+0.001764`
+- Baseline comparison on the same checkpoint:
+  - artifact `11,157,651`
+  - roundtrip `val_bpb` `2.073611`
+  - roundtrip delta `+0.001758`
+- Read:
+  - this is effectively a tie, but not a winning tie.
+  - it is marginally worse than the current baseline export and slightly larger in bytes.
+  - so this simple clip-search variant does not justify replacing the current export path.
+- Decision: REJECT `clip_search_steps=5`
