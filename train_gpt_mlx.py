@@ -100,6 +100,7 @@ class Hyperparameters:
     quant_int6_layer_start: int = int(os.environ.get("QUANT_INT6_LAYER_START", "-1"))
     quant_int6_layer_end: int = int(os.environ.get("QUANT_INT6_LAYER_END", "-1"))
     quant_int6_target: str = os.environ.get("QUANT_INT6_TARGET", "all")
+    quant_hadamard_block_size: int = int(os.environ.get("QUANT_HADAMARD_BLOCK_SIZE", "0"))
     load_model_path: str = os.environ.get("LOAD_MODEL_PATH", "")
 
     out_dir: str = os.environ.get("OUT_DIR", "logs")
@@ -570,8 +571,36 @@ INT8_CLIP_Q = INT8_CLIP_PERCENTILE / 100.0
 PARAM_GROUP_LOG_LIMIT = int(os.environ.get("PARAM_GROUP_LOG_LIMIT", 24))
 
 
-def _np_float32(arr: mx.array) -> np.ndarray:
+def _np_float32(arr: mx.array | np.ndarray) -> np.ndarray:
+    if isinstance(arr, np.ndarray):
+        return np.array(arr, dtype=np.float32, copy=False)
     return np.array(arr.astype(mx.float32), dtype=np.float32, copy=False)
+
+
+def _is_power_of_two(n: int) -> bool:
+    return n > 0 and (n & (n - 1)) == 0
+
+
+def hadamard_rotate_last_dim_blocks(arr: mx.array | np.ndarray, block_size: int) -> np.ndarray:
+    """Apply an orthonormal Walsh-Hadamard transform to contiguous last-dim blocks."""
+    f32 = _np_float32(arr)
+    if f32.ndim == 0 or block_size <= 1 or not _is_power_of_two(block_size):
+        return f32
+    last_dim = f32.shape[-1]
+    if last_dim % block_size != 0:
+        return f32
+    out = np.ascontiguousarray(f32.copy())
+    blocks = out.reshape(-1, last_dim // block_size, block_size).reshape(-1, block_size)
+    h = 1
+    while h < block_size:
+        view = blocks.reshape(blocks.shape[0], -1, h * 2)
+        a = view[..., :h].copy()
+        b = view[..., h : 2 * h].copy()
+        view[..., :h] = a + b
+        view[..., h : 2 * h] = a - b
+        h *= 2
+    blocks *= 1.0 / math.sqrt(block_size)
+    return out
 
 
 def keep_float_array(name: str, arr: mx.array, passthrough_orig_dtypes: dict[str, str]) -> np.ndarray:
@@ -617,6 +646,23 @@ def quantize_float_array_int6(arr: mx.array) -> tuple[np.ndarray, np.ndarray]:
     q_raw = np.round(np.clip(f32, -clip_abs, clip_abs) / scale)
     q = np.clip(np.round(q_raw / 4.0) * 4.0, -128, 124).astype(np.int8, copy=False)
     return np.ascontiguousarray(q), scale
+
+
+def hadamard_block_size_for_tensor(name: str, arr: mx.array, args: Hyperparameters) -> int:
+    if args.quant_hadamard_block_size <= 1:
+        return 0
+    if arr.ndim != 2 or not mx.issubdtype(arr.dtype, mx.floating):
+        return 0
+    block_size = args.quant_hadamard_block_size
+    if not _is_power_of_two(block_size):
+        raise ValueError(f"QUANT_HADAMARD_BLOCK_SIZE must be a power of two, got {block_size}")
+    if arr.shape[-1] % block_size != 0:
+        return 0
+    if int(arr.size) <= INT8_KEEP_FLOAT_MAX_NUMEL:
+        return 0
+    if args.quant_fp16_embed and name == "tok_emb.weight":
+        return 0
+    return block_size
 
 
 def use_int6_for_tensor(name: str, arr: mx.array, args: Hyperparameters) -> bool:
@@ -683,15 +729,22 @@ def quantize_state_dict_int8(flat_state: dict[str, mx.array], args: Hyperparamet
 
         stats["num_float_tensors"] += 1
         use_int6 = use_int6_for_tensor(name, arr, args)
-        q, s = quantize_float_array_int6(arr) if use_int6 else quantize_float_array(arr)
+        hadamard_block_size = hadamard_block_size_for_tensor(name, arr, args)
+        source_arr: mx.array | np.ndarray = hadamard_rotate_last_dim_blocks(arr, hadamard_block_size) if hadamard_block_size else arr
+        q, s = quantize_float_array_int6(source_arr) if use_int6 else quantize_float_array(source_arr)
         if s.ndim > 0:
             qmeta[name] = {"scheme": "per_row", "axis": 0}
+        if hadamard_block_size:
+            qmeta.setdefault(name, {})["hadamard_last_dim_block"] = hadamard_block_size
         quantized[name] = q
         scales[name] = s
         dtypes[name] = str(arr.dtype).split(".")[-1]
         payload_bytes = int(q.nbytes + s.nbytes)
         stats["int8_payload_bytes"] += payload_bytes
-        record_quantization_stats(stats, name, "int6" if use_int6 else "int8", baseline_bytes, payload_bytes)
+        mode_name = "int6" if use_int6 else "int8"
+        if hadamard_block_size:
+            mode_name = f"hadamard_{mode_name}"
+        record_quantization_stats(stats, name, mode_name, baseline_bytes, payload_bytes)
     obj: dict[str, object] = {
         "__quant_format__": "int8_clean_per_row_v1",
         "quantized": quantized,
@@ -719,6 +772,9 @@ def dequantize_state_dict_int8(quant_obj: dict[str, object]) -> dict[str, mx.arr
             out_arr = q_np.astype(np.float32) * scale.reshape((q_np.shape[0],) + (1,) * (q_np.ndim - 1))
         else:
             out_arr = q_np.astype(np.float32) * float(scale)
+        hadamard_block_size = int(qmeta.get(name, {}).get("hadamard_last_dim_block", 0) or 0)
+        if hadamard_block_size:
+            out_arr = hadamard_rotate_last_dim_blocks(out_arr, hadamard_block_size)
         out[name] = mx.array(out_arr, dtype=MX_DTYPE_FROM_NAME[dtype_name])
     for name, arr in quant_obj["passthrough"].items():
         # Restore small tensors, undoing the temporary fp16 storage cast if needed.
@@ -1088,7 +1144,7 @@ def main() -> None:
     log(
         f"quant_config:fp16_embed:{args.quant_fp16_embed} "
         f"int6_layer_start:{args.quant_int6_layer_start} int6_layer_end:{args.quant_int6_layer_end} "
-        f"int6_target:{args.quant_int6_target}"
+        f"int6_target:{args.quant_int6_target} hadamard_block:{args.quant_hadamard_block_size}"
     )
     if args.load_model_path:
         log(f"load_model_path:{args.load_model_path}")
@@ -1317,6 +1373,7 @@ def main() -> None:
                 "baseline_tensor_bytes": quant_stats["baseline_tensor_bytes"],
                 "config": {
                     "fp16_embed": args.quant_fp16_embed,
+                    "hadamard_block_size": args.quant_hadamard_block_size,
                     "int6_layer_end": args.quant_int6_layer_end,
                     "int6_layer_start": args.quant_int6_layer_start,
                     "int6_target": args.quant_int6_target,

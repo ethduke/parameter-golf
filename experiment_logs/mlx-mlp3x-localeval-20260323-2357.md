@@ -817,3 +817,24 @@
   - like the `1408` trim, it can look excellent on one seed and collapse on another, which makes it unsafe to promote as the new local leader.
   - the low artifact on seed `2024` comes with a large quality regression, so this is not a genuine free-compression result.
 - Decision: REJECT as the new default; keep `8L x 512`, `MLP_MULT=3`, baseline export as the lead
+
+## Hadamard Export Smoke Test
+
+- Goal: try a low-interference export-path novelty experiment, block Hadamard rotation before quantization, on the strongest existing `8L` full-shard checkpoint.
+- Setup:
+  - export-only on `fullshard_8l_mlp3x_200`
+  - `QUANT_HADAMARD_BLOCK_SIZE=128`
+  - baseline int8 export otherwise unchanged
+- Result:
+  - artifact `11,190,880`
+  - roundtrip `val_bpb` `2.074246`
+  - roundtrip delta `+0.002393`
+- Baseline comparison on the same checkpoint:
+  - artifact `11,157,651`
+  - roundtrip `val_bpb` `2.073611`
+  - roundtrip delta `+0.001758`
+- Read:
+  - the first Hadamard export variant is a miss on the strongest checkpoint.
+  - it slightly worsens roundtrip quality and slightly increases artifact bytes.
+  - the idea is still cheap enough that one smaller block-size variant is worth a last check, but this exact `128`-block setting does not help.
+- Decision: REJECT `hadamard_block=128`
