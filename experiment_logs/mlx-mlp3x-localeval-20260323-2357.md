@@ -1105,3 +1105,56 @@
   - this means the current parameter-free MTP-lite variant is not the kind of candidate that deserves a GPU follow-up yet.
   - the idea is therefore not dead in theory, but this implementation is a reject on the current branch.
 - Decision: REJECT the current MTP-lite line; revert the trainer back to baseline
+
+## Late-QAT Smoke Test
+
+- Goal: check whether a minimal late-QAT path is even viable in MLX before spending a longer local run on it.
+- Setup:
+  - straight-through fake quantization during training only
+  - `QAT_MODE=ste`
+  - `QAT_BITS=8`
+  - `QAT_LAYER_START=7`
+  - `QAT_LAYER_END=8`
+  - `QAT_TARGET=all`
+  - same one-step smoke protocol as earlier runs
+- Result:
+  - artifact `5,112,820`
+  - float `val_bpb` `11.013268`
+  - roundtrip `val_bpb` `11.149387`
+  - roundtrip delta `+0.136119`
+- Baseline smoke comparison:
+  - baseline artifact `5,098,731`
+  - float `val_bpb` `11.015049`
+  - roundtrip `val_bpb` `11.154153`
+  - roundtrip delta `+0.139104`
+- Read:
+  - the late-QAT plumbing works and does not destabilize the trainer immediately.
+  - the smoke result is slightly better than baseline, which is enough to justify one real local comparison.
+- Decision: REVISE on a real `8L` run before trusting the smoke improvement
+
+## Late-QAT Localeval Probe
+
+- Goal: test whether the late-QAT idea helps the current `8L x 512`, `MLP_MULT=3` leader on a real local protocol instead of only on a one-step smoke check.
+- Setup:
+  - config `8L x 512`, `MLP_MULT=3`, baseline export
+  - `QAT_MODE=ste`
+  - `QAT_BITS=8`
+  - `QAT_LAYER_START=6`
+  - `QAT_LAYER_END=7`
+  - `QAT_TARGET=all`
+  - `50` steps on `fineweb10B_sp1024_localeval`
+- Result:
+  - artifact `11,165,000`
+  - float `val_bpb` `2.696806`
+  - roundtrip `val_bpb` `2.697302`
+  - roundtrip delta `+0.000496`
+- Baseline comparison on the same local protocol:
+  - baseline artifact `9,780,000`
+  - float `val_bpb` `2.518481`
+  - roundtrip `val_bpb` `2.519009`
+  - roundtrip delta `+0.000528`
+- Read:
+  - this is not competitive on absolute quality, even though the export gap itself is slightly smaller than baseline.
+  - so the current late-QAT implementation is learning a more quantization-robust model, but not a better model overall.
+  - that is not enough to justify a GPU move yet, because the main metric still loses clearly.
+- Decision: REJECT the current late-QAT line; revert the trainer back to baseline
