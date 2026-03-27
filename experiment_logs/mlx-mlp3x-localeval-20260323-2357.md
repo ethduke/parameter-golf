@@ -838,3 +838,21 @@
   - it slightly worsens roundtrip quality and slightly increases artifact bytes.
   - the idea is still cheap enough that one smaller block-size variant is worth a last check, but this exact `128`-block setting does not help.
 - Decision: REJECT `hadamard_block=128`
+
+## Hadamard Export Follow-up
+
+- Goal: give the Hadamard export idea one last cheap chance with a smaller block size.
+- Setup:
+  - export-only on `fullshard_8l_mlp3x_200`
+  - `QUANT_HADAMARD_BLOCK_SIZE=64`
+- Result:
+  - artifact `11,190,784`
+  - roundtrip `val_bpb` `2.074578`
+  - roundtrip delta `+0.002725`
+- Comparison on the same checkpoint:
+  - baseline export: artifact `11,157,651`, roundtrip `2.073611`, delta `+0.001758`
+  - Hadamard `128`: artifact `11,190,880`, roundtrip `2.074246`, delta `+0.002393`
+- Read:
+  - the smaller block size is worse than the already-bad `128` variant.
+  - at least on the current strongest checkpoint, this rotation path is not improving quantization quality and is not helping bytes either.
+- Decision: REJECT `hadamard_block=64`; kill the Hadamard line for this branch
