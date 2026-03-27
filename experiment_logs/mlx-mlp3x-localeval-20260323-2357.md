@@ -924,3 +924,71 @@
   - the artifact also grows by about `3.30 MB`, so the novelty is paying a large byte cost for worse local quality.
   - the simple `diff_lambda_init=0.5` Differential Attention variant is therefore not a credible next GPU candidate from this branch.
 - Decision: REJECT the current Differential Attention line; revert the trainer back to baseline and move to the next novelty family
+
+## Schedule-Free Smoke Test
+
+- Goal: test a low-interference optimizer novelty by replacing the Adam parts of the Muon+Adam split with a schedule-free variant, while leaving Muon untouched for matrix parameters.
+- Setup:
+  - `ADAM_MODE=schedulefree`
+  - applied only to embeddings and scalar/control tensors
+  - smoke config on `fineweb10B_sp1024_smoke`
+- Result:
+  - artifact `5,114,253`
+  - float `val_bpb` `11.008504`
+  - roundtrip `val_bpb` `11.141419`
+  - roundtrip delta `+0.132915`
+- Baseline smoke comparison:
+  - baseline artifact `5,098,731`
+  - baseline float `val_bpb` `11.015049`
+  - baseline roundtrip `val_bpb` `11.154153`
+  - baseline roundtrip delta `+0.139104`
+- Read:
+  - the train/eval view switching works, so the optimizer plumbing is viable in this harness.
+  - the smoke result is slightly better than baseline on quality and only trivially larger in bytes.
+  - that is enough to justify one short real training run before rejecting the idea.
+- Decision: KEEP only as runnable optimizer prototype; require a short `localeval` comparison
+
+## Schedule-Free Localeval Probe
+
+- Goal: test whether the schedule-free optimizer can improve the current winning architecture without touching the model shape or export path.
+- Setup:
+  - config `8L x 512`, `MLP_MULT=3`, baseline export
+  - `ADAM_MODE=schedulefree`
+  - `50` steps on `fineweb10B_sp1024_localeval`
+- Result:
+  - artifact `11,104,710`
+  - float `val_bpb` `2.535841`
+  - roundtrip `val_bpb` `2.536649`
+  - roundtrip delta `+0.000808`
+- Baseline comparison on the same local protocol:
+  - baseline artifact `9,780,000`
+  - baseline float `val_bpb` `2.518481`
+  - baseline roundtrip `val_bpb` `2.519009`
+  - baseline roundtrip delta `+0.000528`
+- Read:
+  - the zero-warmup schedule-free variant is a real but modest regression versus the current `8L` baseline.
+  - it does not catastrophically fail, which keeps the idea alive long enough for one fairness tweak, but it is not a current win.
+  - the unexpectedly larger compressed artifact is another negative, even though the raw int8 payload is unchanged.
+- Decision: REVISE once with an optimizer warmup before killing the line
+
+## Schedule-Free Warmup Follow-up
+
+- Goal: give the optimizer line one fair follow-up using the paper's warmup recommendation instead of rejecting the zero-warmup result too quickly.
+- Setup:
+  - config `8L x 512`, `MLP_MULT=3`, baseline export
+  - `ADAM_MODE=schedulefree`
+  - `SCHEDULEFREE_WARMUP_STEPS=10`
+  - `50` steps on `fineweb10B_sp1024_localeval`
+- Result:
+  - artifact `10,850,733`
+  - float `val_bpb` `2.623256`
+  - roundtrip `val_bpb` `2.625565`
+  - roundtrip delta `+0.002309`
+- Comparison:
+  - zero-warmup schedule-free: artifact `11,104,710`, roundtrip `2.536649`
+  - baseline `8L x 512`, `MLP_MULT=3`: artifact `9,780,000`, roundtrip `2.519009`
+- Read:
+  - adding optimizer warmup does not rescue the idea on this protocol; it makes the result much worse.
+  - taken together, the two schedule-free runs say the current implementation is not a better local candidate than the established baseline.
+  - this is therefore not the point where switching to GPU becomes worthwhile, because the novelty is not winning even on the short local filter.
+- Decision: REJECT the current Schedule-Free line; revert the trainer back to baseline before moving to the next novelty family
