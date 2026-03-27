@@ -992,3 +992,48 @@
   - taken together, the two schedule-free runs say the current implementation is not a better local candidate than the established baseline.
   - this is therefore not the point where switching to GPU becomes worthwhile, because the novelty is not winning even on the short local filter.
 - Decision: REJECT the current Schedule-Free line; revert the trainer back to baseline before moving to the next novelty family
+
+## GPTQ-Lite Calibration Smoke Check
+
+- Goal: try a more principled export-only calibration pass after the earlier blind clip-search miss, using per-layer input second moments from real data to choose row scales.
+- Setup:
+  - export-only on `localeval_8l_mlp3x_50`
+  - `QUANT_CALIBRATION_BATCHES=2`
+  - `QUANT_CALIBRATION_GRID_STEPS=7`
+  - diagonal-Hessian weighting only, no retraining
+- Result:
+  - artifact `9,791,606`
+  - float `val_bpb` `2.518481`
+  - roundtrip `val_bpb` `2.519005`
+  - roundtrip delta `+0.000524`
+- Baseline comparison on the same checkpoint:
+  - artifact `9,780,415`
+  - roundtrip `val_bpb` `2.519009`
+  - roundtrip delta `+0.000528`
+- Read:
+  - this is the first post-quantization novelty on the branch that does not immediately lose.
+  - the improvement is extremely small, but it is directionally positive on the cheap proxy.
+  - that is enough to justify one stronger full-shard export-only check before deciding whether to keep the code.
+- Decision: REVISE; promote only if the stronger full-shard checkpoint also improves
+
+## GPTQ-Lite Full-Shard Check
+
+- Goal: test the calibrated export path on the strongest existing `8L` full-shard checkpoint, which is the right gate for whether the code should stay on this branch.
+- Setup:
+  - export-only on `fullshard_8l_mlp3x_200`
+  - `QUANT_CALIBRATION_BATCHES=2`
+  - `QUANT_CALIBRATION_GRID_STEPS=7`
+- Result:
+  - artifact `11,168,850`
+  - float `val_bpb` `2.071853`
+  - roundtrip `val_bpb` `2.073612`
+  - roundtrip delta `+0.001759`
+- Baseline comparison on the same checkpoint:
+  - artifact `11,157,651`
+  - roundtrip `val_bpb` `2.073611`
+  - roundtrip delta `+0.001758`
+- Read:
+  - the full-shard result is effectively a tie, but the tie breaks the wrong way.
+  - the calibrated export is microscopically worse than baseline on the stronger proxy and slightly larger in bytes because the code path adds complexity without reducing payload size.
+  - so this diagonal-Hessian GPTQ-lite variant does not justify staying in the trainer as a default or active branch direction.
+- Decision: REJECT the current GPTQ-lite calibration line; revert the trainer back to baseline before moving on
