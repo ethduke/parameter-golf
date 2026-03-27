@@ -876,3 +876,51 @@
   - it is marginally worse than the current baseline export and slightly larger in bytes.
   - so this simple clip-search variant does not justify replacing the current export path.
 - Decision: REJECT `clip_search_steps=5`
+
+## Differential Attention Smoke Test
+
+- Goal: wire in a novel attention path without disturbing the current branch leader, then verify it runs end-to-end before spending a longer local training run on it.
+- Setup:
+  - new trainer knobs: `ATTN_MODE=diff`, `DIFF_ATTN_LAMBDA_INIT=0.5`
+  - smoke config on `fineweb10B_sp1024_smoke`
+  - baseline shape otherwise unchanged from the earlier smoke protocol
+- Result:
+  - artifact `6,890,464`
+  - model params `20,598,928`
+  - float `val_bpb` `11.038489`
+  - roundtrip `val_bpb` `11.158883`
+  - roundtrip delta `+0.120394`
+- Baseline smoke comparison:
+  - baseline artifact `5,098,731`
+  - baseline roundtrip `val_bpb` `11.154153`
+  - baseline roundtrip delta `+0.139104`
+- Read:
+  - the Differential Attention path is runnable in the MLX harness, which was the only requirement for this smoke step.
+  - it increases attention parameter bytes substantially, pushing the smoke artifact up by about `1.79 MB`.
+  - quality is not catastrophically broken, but this is not a free upgrade and needs a real directional run to justify the extra size.
+- Decision: KEEP only as runnable prototype plumbing; require a short local training run before spending more effort
+
+## Differential Attention Localeval Probe
+
+- Goal: test whether Differential Attention can earn its extra bytes on the current winning local family instead of only proving that the code runs.
+- Setup:
+  - config `8L x 512`, `MLP_MULT=3`, baseline export
+  - `ATTN_MODE=diff`, `DIFF_ATTN_LAMBDA_INIT=0.5`
+  - `50` steps on `fineweb10B_sp1024_localeval`
+- Result:
+  - artifact `13,076,113`
+  - model params `22,562,944`
+  - float `val_bpb` `2.688673`
+  - roundtrip `val_bpb` `2.690350`
+  - roundtrip delta `+0.001676`
+- Baseline comparison on the same local protocol:
+  - baseline artifact `9,780,000`
+  - baseline model params `19,417,152`
+  - baseline float `val_bpb` `2.518481`
+  - baseline roundtrip `val_bpb` `2.519009`
+  - baseline roundtrip delta `+0.000528`
+- Read:
+  - this is not a marginal miss; it is clearly worse than the established `8L x 512`, `MLP_MULT=3` baseline on both float and roundtrip quality.
+  - the artifact also grows by about `3.30 MB`, so the novelty is paying a large byte cost for worse local quality.
+  - the simple `diff_lambda_init=0.5` Differential Attention variant is therefore not a credible next GPU candidate from this branch.
+- Decision: REJECT the current Differential Attention line; revert the trainer back to baseline and move to the next novelty family
