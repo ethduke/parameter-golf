@@ -1596,3 +1596,33 @@
   - compared with plain `dim=496`, it saves about `1.17 MB` for only about `+0.00010 bpb` extra roundtrip loss.
   - it is still well behind the main `512` leader on absolute quality, but it is now clearly better than the more aggressive `dim=480` fallback on both size and quality.
 - Decision: REVISE on a harder full-shard run of the `dim=496` family
+
+## Matched Full-Shard Width-Trim Gate (`seq_len=256`)
+
+- Goal: test whether the `dim=496` width-trim result survives a harder full-shard protocol once compared against a matched `dim=512` control instead of the older `seq_len=1024` baseline runs.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=8192`
+  - `TRAIN_SEQ_LEN=256`
+  - `VAL_BATCH_SIZE=65536`
+  - seed `1337`
+  - compared:
+    - `8L x 496`, `NUM_HEADS=8`, `NUM_KV_HEADS=4`, `MLP_MULT=3`
+    - matched control `8L x 512`, `NUM_HEADS=8`, `NUM_KV_HEADS=4`, `MLP_MULT=3`
+- Results:
+  - `8L x 496`, `MLP_MULT=3`:
+    - artifact `11,263,219`
+    - float `val_bpb` `2.532125`
+    - roundtrip `val_bpb` `2.532076`
+    - roundtrip delta `-0.000049`
+  - matched `8L x 512`, `MLP_MULT=3`:
+    - artifact `11,909,972`
+    - float `val_bpb` `2.533586`
+    - roundtrip `val_bpb` `2.534429`
+    - roundtrip delta `+0.000843`
+- Read:
+  - on this matched full-shard `seq_len=256` protocol, `dim=496` beats the `dim=512` control on both artifact size and roundtrip quality.
+  - the win is small in quality terms, but it is directionally important because it turns the width-trim line from a pure fallback into a real frontier candidate.
+  - the comparison is only one seed so far, so the right next move is confirmation, not promotion to default.
+- Decision: KEEP and confirm with a second-seed full-shard `dim=496` run on the same protocol
