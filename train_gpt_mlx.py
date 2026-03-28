@@ -101,9 +101,6 @@ class Hyperparameters:
     quant_int6_layer_end: int = int(os.environ.get("QUANT_INT6_LAYER_END", "-1"))
     quant_int6_target: str = os.environ.get("QUANT_INT6_TARGET", "all")
     quant_hadamard_block_size: int = int(os.environ.get("QUANT_HADAMARD_BLOCK_SIZE", "0"))
-    ttt_steps: int = int(os.environ.get("TTT_STEPS", "0"))
-    ttt_lr: float = float(os.environ.get("TTT_LR", "0.01"))
-    ttt_param_mode: str = os.environ.get("TTT_PARAM_MODE", "controls")
     load_model_path: str = os.environ.get("LOAD_MODEL_PATH", "")
 
     out_dir: str = os.environ.get("OUT_DIR", "logs")
@@ -882,65 +879,8 @@ def loss_and_grad_chunked(
     return loss_value, tree_unflatten(list(grad_accum.items()))
 
 
-def ttt_parameter_keys(model: GPT, param_mode: str) -> list[str]:
-    params = dict(tree_flatten(model.parameters()))
-    if param_mode == "controls":
-        return [
-            k
-            for k in params
-            if k == "skip_weights" or (k.startswith("blocks.") and any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS))
-        ]
-    if param_mode == "scalars":
-        return [
-            k
-            for k, p in params.items()
-            if k == "skip_weights" or (k.startswith("blocks.") and (p.ndim < 2 or any(pattern in k for pattern in CONTROL_TENSOR_NAME_PATTERNS)))
-        ]
-    if param_mode == "all":
-        return list(params.keys())
-    raise ValueError(f"Unsupported TTT_PARAM_MODE={param_mode!r}")
-
-
-def snapshot_model_parameters(model: GPT, keys: list[str] | None = None) -> dict[str, mx.array]:
-    wanted = None if keys is None else set(keys)
-    out: dict[str, mx.array] = {}
-    for k, v in tree_flatten(model.parameters()):
-        if wanted is not None and k not in wanted:
-            continue
-        out[k] = mx.array(_np_float32(v), dtype=v.dtype)
-    return out
-
-
-def restore_model_parameters(model: GPT, state: dict[str, mx.array]) -> None:
-    model.update(tree_unflatten(list(state.items())))
-
-
-def ttt_adapt_on_batch(
-    model: GPT,
-    x: mx.array,
-    y: mx.array,
-    args: Hyperparameters,
-    ttt_loss_and_grad,
-) -> None:
-    keys = ttt_parameter_keys(model, args.ttt_param_mode)
-    if not keys or args.ttt_steps <= 0:
-        return
-    for _ in range(args.ttt_steps):
-        _, grads = ttt_loss_and_grad(x, y)
-        params = dict(tree_flatten(model.parameters()))
-        flat_grads = dict(tree_flatten(grads))
-        updated = {}
-        for key in keys:
-            if key in flat_grads:
-                updated[key] = params[key] - flat_grads[key].astype(params[key].dtype) * args.ttt_lr
-        if updated:
-            model.update(tree_unflatten(list(updated.items())))
-        mx.synchronize()
-
-
 def eval_val(
     args: Hyperparameters,
-    model: GPT,
     compiled_loss,
     val_tokens: np.ndarray,
     base_bytes_lut: np.ndarray,
@@ -964,9 +904,6 @@ def eval_val(
     total_loss_sum = 0.0
     total_tokens = 0.0
     total_bytes = 0.0
-    ttt_loss_and_grad = None
-    if args.ttt_steps > 0:
-        ttt_loss_and_grad = nn.value_and_grad(model, lambda x, y: model.loss(x, y))
     for batch_idx, batch_seq_start in enumerate(range(0, total_seqs, val_batch_seqs), start=1):
         batch_seq_end = min(batch_seq_start + val_batch_seqs, total_seqs)
         raw_start = batch_seq_start * args.train_seq_len
@@ -992,8 +929,6 @@ def eval_val(
             batch_idx == 1 or batch_idx == total_batches or batch_idx % 25 == 0
         ):
             log_fn(f"val_progress:{batch_idx}/{total_batches}")
-        if ttt_loss_and_grad is not None and batch_idx < total_batches:
-            ttt_adapt_on_batch(model, x, y, args, ttt_loss_and_grad)
     val_loss = total_loss_sum / total_tokens
     bits_per_token = val_loss / math.log(2.0)
     val_bpb = bits_per_token * (total_tokens / total_bytes)
@@ -1211,7 +1146,6 @@ def main() -> None:
         f"int6_layer_start:{args.quant_int6_layer_start} int6_layer_end:{args.quant_int6_layer_end} "
         f"int6_target:{args.quant_int6_target} hadamard_block:{args.quant_hadamard_block_size}"
     )
-    log(f"ttt_config:steps:{args.ttt_steps} lr:{args.ttt_lr} param_mode:{args.ttt_param_mode}")
     if args.load_model_path:
         log(f"load_model_path:{args.load_model_path}")
     log(f"val_bpb:enabled tokenizer_kind=sentencepiece tokenizer_path={args.tokenizer_path}")
@@ -1238,11 +1172,8 @@ def main() -> None:
         model.update(tree_unflatten(list(load_state_npz(load_path).items())))
         log(f"loaded_model:{load_path}")
         eval_t0 = time.perf_counter()
-        ttt_keys = ttt_parameter_keys(model, args.ttt_param_mode) if args.ttt_steps > 0 else None
-        original_state = snapshot_model_parameters(model, ttt_keys) if args.ttt_steps > 0 else None
         last_float_val_loss, last_float_val_bpb = eval_val(
             args,
-            model,
             compiled_loss,
             val_tokens,
             base_bytes_lut,
@@ -1250,8 +1181,6 @@ def main() -> None:
             is_boundary_token_lut,
             log_fn=log,
         )
-        if original_state is not None:
-            restore_model_parameters(model, original_state)
         train_time_ms = 1000.0 * (time.perf_counter() - eval_t0)
         log(
             f"loaded_model_eval val_loss:{last_float_val_loss:.4f} val_bpb:{last_float_val_bpb:.4f} "
@@ -1301,7 +1230,6 @@ def main() -> None:
                 # Validation always scans the same fixed full validation split.
                 val_loss, val_bpb = eval_val(
                     args,
-                    model,
                     compiled_loss,
                     val_tokens,
                     base_bytes_lut,
@@ -1400,12 +1328,9 @@ def main() -> None:
         quant_blob_disk = f.read()
     quant_flat = dequantize_state_dict_int8(pickle.loads(zlib.decompress(quant_blob_disk)))
     model.update(tree_unflatten(list(quant_flat.items())))
-    ttt_keys = ttt_parameter_keys(model, args.ttt_param_mode) if args.ttt_steps > 0 else None
-    roundtrip_state = snapshot_model_parameters(model, ttt_keys) if args.ttt_steps > 0 else None
     q_t0 = time.perf_counter()
     q_val_loss, q_val_bpb = eval_val(
         args,
-        model,
         compiled_loss,
         val_tokens,
         base_bytes_lut,
@@ -1413,8 +1338,6 @@ def main() -> None:
         is_boundary_token_lut,
         log_fn=log,
     )
-    if roundtrip_state is not None:
-        restore_model_parameters(model, roundtrip_state)
     q_eval_ms = 1000.0 * (time.perf_counter() - q_t0)
     q_val_loss_delta = q_val_loss - (last_float_val_loss if last_float_val_loss is not None else q_val_loss)
     q_val_bpb_delta = q_val_bpb - (last_float_val_bpb if last_float_val_bpb is not None else q_val_bpb)

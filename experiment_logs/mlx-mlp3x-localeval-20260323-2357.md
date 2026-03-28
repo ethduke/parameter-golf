@@ -1227,3 +1227,29 @@
   - `TTT_STEPS=3` is slightly better than `TTT_STEPS=1` on absolute roundtrip `val_bpb`, though it widens the float-to-roundtrip gap a bit.
   - this is strong enough to justify one harder proxy on the best full-shard `8L` checkpoint before deciding whether TTT is real or just a localeval artifact.
 - Decision: REVISE on the full-shard `200`-step `8L` checkpoint
+
+## TTT Controls Full-Shard Gate
+
+- Goal: test whether the first promising TTT signal survives the strongest completed local proxy instead of being a `localeval` artifact.
+- Setup:
+  - export-only evaluation of `logs/fullshard_8l_mlp3x_200_mlx_model.npz`
+  - `TTT_STEPS=1`
+  - `TTT_LR=0.01`
+  - `TTT_PARAM_MODE=controls`
+  - `fineweb10B_sp1024`
+- Result:
+  - artifact `11,163,392`
+  - float `val_bpb` `2.086366`
+  - roundtrip `val_bpb` `2.088562`
+  - roundtrip delta `+0.002196`
+- Baseline comparison on the same checkpoint and dataset:
+  - baseline artifact `11,157,651`
+  - baseline float `val_bpb` `2.071853`
+  - baseline roundtrip `val_bpb` `2.073611`
+  - baseline roundtrip delta `+0.001758`
+- Read:
+  - the full-shard gate decisively rejects the current TTT idea.
+  - both float and roundtrip quality are much worse than the baseline export-only evaluation, despite the small positive movement on `localeval`.
+  - this means the current controls-only TTT path is overfitting to the tiny proxy rather than improving the real local objective.
+  - it also took hours to evaluate on MLX, which makes it a poor local loop even if the result had been neutral.
+- Decision: REJECT the current TTT line; revert the trainer back to baseline
