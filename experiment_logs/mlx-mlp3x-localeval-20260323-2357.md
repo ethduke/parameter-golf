@@ -1369,3 +1369,50 @@
   - the one-block version is still clearly worse than the baseline and not even better than the two-block tail on absolute quality.
   - that is enough to reject the current MLP-only tail family before spending a real `localeval` run on it.
 - Decision: REJECT the current MLP-only tail line; revert the trainer back to baseline
+
+## KV-Head Reduction Probe
+
+- Goal: test whether reducing KV heads from `4` to `2` gives a useful quality/size tradeoff on the current `8L x 512`, `MLP_MULT=3` leader.
+- Setup:
+  - `NUM_LAYERS=8`
+  - `MODEL_DIM=512`
+  - `NUM_HEADS=8`
+  - `NUM_KV_HEADS=2`
+  - `MLP_MULT=3`
+  - `50` steps on `fineweb10B_sp1024_localeval`
+- Result:
+  - model params `18,368,576`
+  - artifact `11,825,451`
+  - float `val_bpb` `2.713379`
+  - roundtrip `val_bpb` `2.713775`
+  - roundtrip delta `+0.000396`
+- Baseline comparison on the same local protocol:
+  - baseline artifact `9,780,415`
+  - baseline float `val_bpb` `2.518481`
+  - baseline roundtrip `val_bpb` `2.519009`
+  - baseline roundtrip delta `+0.000528`
+- Read:
+  - raw model quality is not competitive at all, so this architecture variant is already a reject.
+  - the unexpectedly large artifact revealed an export-path issue rather than a hidden win: many smaller attention tensors were being kept in float.
+- Decision: REVISE once on the export path only, to isolate the quantization issue before rejecting the whole line
+
+## Keep-Float Threshold Export Check
+
+- Goal: test whether lowering the float-passthrough threshold in the exporter fixes the artifact bloat seen on the `NUM_KV_HEADS=2` model.
+- Setup:
+  - export-only eval of `logs/localeval_8l_mlp3x_kv2_50_mlx_model.npz`
+  - `INT8_KEEP_FLOAT_MAX_NUMEL=8192`
+  - same `8L x 512`, `NUM_HEADS=8`, `NUM_KV_HEADS=2`, `MLP_MULT=3` config on `fineweb10B_sp1024_localeval`
+- Result:
+  - artifact `10,539,101`
+  - float `val_bpb` `2.719646`
+  - roundtrip `val_bpb` `2.720378`
+  - roundtrip delta `+0.000731`
+- Comparison:
+  - original `NUM_KV_HEADS=2` export: artifact `11,825,451`, roundtrip `2.713775`
+  - baseline `8L x 512`, `MLP_MULT=3`: artifact `9,780,415`, roundtrip `2.519009`
+- Read:
+  - lowering `INT8_KEEP_FLOAT_MAX_NUMEL` fixes the export pathology: the artifact drops by about `1.29 MB` because the smaller KV-head attention tensors are quantized instead of stored in float.
+  - that exporter knob is useful infrastructure, but it does not rescue the underlying `NUM_KV_HEADS=2` model family.
+  - the architecture itself is still far behind the established local leader on quality.
+- Decision: REJECT the current `NUM_KV_HEADS=2` line; KEEP the export threshold knob for future compression-aware experiments

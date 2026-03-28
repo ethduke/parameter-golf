@@ -563,7 +563,7 @@ MX_DTYPE_FROM_NAME = {
     "bfloat16": mx.bfloat16,
 }
 
-INT8_KEEP_FLOAT_MAX_NUMEL = 65_536
+INT8_KEEP_FLOAT_MAX_NUMEL = int(os.environ.get("INT8_KEEP_FLOAT_MAX_NUMEL", "65536"))
 INT8_KEEP_FLOAT_STORE_DTYPE = np.float16
 INT8_PER_ROW_SCALE_DTYPE = np.float16
 INT8_CLIP_PERCENTILE = 99.99984
@@ -1144,7 +1144,8 @@ def main() -> None:
     log(
         f"quant_config:fp16_embed:{args.quant_fp16_embed} "
         f"int6_layer_start:{args.quant_int6_layer_start} int6_layer_end:{args.quant_int6_layer_end} "
-        f"int6_target:{args.quant_int6_target} hadamard_block:{args.quant_hadamard_block_size}"
+        f"int6_target:{args.quant_int6_target} hadamard_block:{args.quant_hadamard_block_size} "
+        f"keep_float_max_numel:{INT8_KEEP_FLOAT_MAX_NUMEL}"
     )
     if args.load_model_path:
         log(f"load_model_path:{args.load_model_path}")
@@ -1377,6 +1378,7 @@ def main() -> None:
                     "int6_layer_end": args.quant_int6_layer_end,
                     "int6_layer_start": args.quant_int6_layer_start,
                     "int6_target": args.quant_int6_target,
+                    "keep_float_max_numel": INT8_KEEP_FLOAT_MAX_NUMEL,
                 },
                 "file_bytes": quant_file_bytes,
                 "float_tensors_quantized": quant_stats["num_float_tensors"],
