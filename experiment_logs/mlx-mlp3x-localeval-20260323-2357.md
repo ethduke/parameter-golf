@@ -1179,3 +1179,51 @@
   - the parameter count and artifact size both increased substantially, which means the current implementation path is not actually tying weights the way the idea requires.
   - so this is not a model-quality reject yet; it is an implementation-path reject. The current naive block reuse approach is not the right way to do shared depth in this trainer.
 - Decision: REJECT this implementation path immediately; revert and only revisit shared depth with a real parameter-tying design
+
+## TTT Controls Smoke Check
+
+- Goal: test whether a very small eval-side test-time training path can improve the current `8L x 512`, `MLP_MULT=3` leader without changing training or artifact bytes.
+- Setup:
+  - export-only evaluation of `logs/localeval_8l_mlp3x_50_mlx_model.npz`
+  - `TTT_STEPS=1`
+  - `TTT_LR=0.01`
+  - `TTT_PARAM_MODE=controls`
+  - adaptation happens only during validation, on control tensors plus `skip_weights`
+  - `fineweb10B_sp1024_localeval`
+- Result:
+  - artifact `9,786,156`
+  - float `val_bpb` `2.518421`
+  - roundtrip `val_bpb` `2.518956`
+  - roundtrip delta `+0.000535`
+- Baseline comparison on the same checkpoint and dataset:
+  - baseline artifact `9,780,415`
+  - baseline float `val_bpb` `2.518481`
+  - baseline roundtrip `val_bpb` `2.519009`
+  - baseline roundtrip delta `+0.000528`
+- Read:
+  - this is a tiny improvement, but it points in the right direction on both float and roundtrip eval.
+  - the artifact increase is only from extra code bytes; the quantized model file is unchanged.
+  - this is therefore the first novelty line in a while that is worth a stronger follow-up instead of an immediate rejection.
+- Decision: REVISE on a slightly stronger TTT setting before moving to a harder proxy
+
+## TTT Controls Follow-up
+
+- Goal: check whether the first positive TTT signal survives a slightly stronger adaptation setting instead of disappearing immediately.
+- Setup:
+  - same loaded checkpoint and dataset as the first TTT run
+  - `TTT_STEPS=3`
+  - `TTT_LR=0.01`
+  - `TTT_PARAM_MODE=controls`
+- Result:
+  - artifact `9,786,156`
+  - float `val_bpb` `2.518364`
+  - roundtrip `val_bpb` `2.518940`
+  - roundtrip delta `+0.000577`
+- Comparison:
+  - baseline roundtrip `2.519009`
+  - `TTT_STEPS=1` roundtrip `2.518956`
+- Read:
+  - the improvement is still very small, but it remains directionally positive at `3` steps instead of collapsing.
+  - `TTT_STEPS=3` is slightly better than `TTT_STEPS=1` on absolute roundtrip `val_bpb`, though it widens the float-to-roundtrip gap a bit.
+  - this is strong enough to justify one harder proxy on the best full-shard `8L` checkpoint before deciding whether TTT is real or just a localeval artifact.
+- Decision: REVISE on the full-shard `200`-step `8L` checkpoint
