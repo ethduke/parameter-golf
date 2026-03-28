@@ -1253,3 +1253,73 @@
   - this means the current controls-only TTT path is overfitting to the tiny proxy rather than improving the real local objective.
   - it also took hours to evaluate on MLX, which makes it a poor local loop even if the result had been neutral.
 - Decision: REJECT the current TTT line; revert the trainer back to baseline
+
+## Shared-Depth Real-Tying Smoke Check
+
+- Goal: revisit shared depth with a real parameter-tying implementation after the earlier naive block-reuse path proved not to share weights at all.
+- Setup:
+  - `NUM_LAYERS=10`
+  - `MLP_MULT=3`
+  - `SHARED_DEPTH_REUSE=2`
+  - implementation: `10` logical layers backed by `8` unique blocks, with the last two logical blocks reusing the last two unique blocks
+  - one-step smoke protocol on `fineweb10B_sp1024_smoke`
+- Result:
+  - model params `19,417,664`
+  - artifact `5,626,689`
+  - float `val_bpb` `11.030408`
+  - roundtrip `val_bpb` `11.226376`
+  - roundtrip delta `+0.195968`
+- Comparison:
+  - previous naive shared-depth attempt: `24,140,368` params, artifact `6,962,168`
+  - baseline smoke: artifact `5,098,731`, float `11.015049`, roundtrip `11.154153`
+- Read:
+  - the important implementation problem is fixed: parameter count now matches the intended `8`-block budget instead of inflating.
+  - quality is still slightly worse than the plain smoke baseline, but not by enough to reject the line at the implementation stage.
+  - this is now a legitimate model candidate rather than a broken plumbing experiment.
+- Decision: REVISE on a real `localeval` run
+
+## Shared-Depth Real-Tying Localeval Probe
+
+- Goal: test whether the first real shared-depth model can beat the current `8L x 512`, `MLP_MULT=3` leader once the implementation is fixed.
+- Setup:
+  - `NUM_LAYERS=10`
+  - `MLP_MULT=3`
+  - `SHARED_DEPTH_REUSE=2`
+  - `50` steps on `fineweb10B_sp1024_localeval`
+- Result:
+  - artifact `11,196,930`
+  - float `val_bpb` `2.696429`
+  - roundtrip `val_bpb` `2.696761`
+  - roundtrip delta `+0.000331`
+- Baseline comparison on the same local protocol:
+  - baseline artifact `9,780,415`
+  - baseline float `val_bpb` `2.518481`
+  - baseline roundtrip `val_bpb` `2.519009`
+  - baseline roundtrip delta `+0.000528`
+- Read:
+  - the real shared-depth implementation works, but this first `10` logical / `8` unique block variant is not competitive.
+  - it gives away far too much absolute quality and also increases artifact size, mostly from the larger `skip_weights` tensor and code bytes.
+  - the shared-depth family is therefore not validated yet, but the step size here may simply be too aggressive.
+- Decision: REVISE once on a milder `9` logical / `8` unique block configuration
+
+## Shared-Depth Mild Follow-up
+
+- Goal: test the smallest nontrivial shared-depth step after the `10/8` variant proved too aggressive.
+- Setup:
+  - `NUM_LAYERS=9`
+  - `MLP_MULT=3`
+  - `SHARED_DEPTH_REUSE=1`
+  - `50` steps on `fineweb10B_sp1024_localeval`
+- Result:
+  - artifact `11,197,136`
+  - float `val_bpb` `2.682649`
+  - roundtrip `val_bpb` `2.683057`
+  - roundtrip delta `+0.000408`
+- Comparison:
+  - `10` logical / `8` unique blocks: roundtrip `2.696761`
+  - baseline `8L x 512`, `MLP_MULT=3`: roundtrip `2.519009`
+- Read:
+  - the milder shared-depth pattern is meaningfully better than the `10/8` variant, so the implementation itself is not broken.
+  - but it is still far from the established `8L` baseline on absolute quality, while artifact size remains worse.
+  - that is enough to reject the current shared-depth family on this branch.
+- Decision: REJECT the current shared-depth line; revert the trainer back to baseline
