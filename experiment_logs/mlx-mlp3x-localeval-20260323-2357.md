@@ -1487,3 +1487,112 @@
   - on this model it is slightly worse on both bytes and roundtrip quality, so it should not replace the current default export for the leading `8L` family.
   - the knob is still useful infrastructure for future compression-aware experiments, but not a win on the frontier model.
 - Decision: REJECT `INT8_KEEP_FLOAT_MAX_NUMEL=8192` as the default export for the current leader
+
+## Width Trim Probe (`dim=480`)
+
+- Goal: test the first direct model-width reduction on the winning `8L x 512`, `MLP_MULT=3` family instead of only trimming MLP hidden size.
+- Setup:
+  - `NUM_LAYERS=8`
+  - `MODEL_DIM=480`
+  - `NUM_HEADS=8`
+  - `NUM_KV_HEADS=4`
+  - `MLP_MULT=3`
+  - `50` steps on `fineweb10B_sp1024_localeval`
+- Result:
+  - model params `17,097,664`
+  - artifact `9,947,804`
+  - float `val_bpb` `2.689788`
+  - roundtrip `val_bpb` `2.690572`
+  - roundtrip delta `+0.000785`
+- Baseline comparison on the same local protocol:
+  - baseline artifact `9,780,415`
+  - baseline float `val_bpb` `2.518481`
+  - baseline roundtrip `val_bpb` `2.519009`
+  - baseline roundtrip delta `+0.000528`
+- Read:
+  - this is a meaningful size-aware fallback point: it gets the model under `10 MB` on the local export path while preserving a sane export gap.
+  - but the absolute quality loss is still too large to challenge the current `8L x 512, MLP3` leader.
+  - so the width axis is not dead, but `480` is too aggressive as the first trim.
+- Decision: REVISE once on a milder width trim (`dim=496`)
+
+## Width Trim Follow-up (`dim=496`)
+
+- Goal: check whether a much milder width reduction can recover most of the quality while keeping some of the size win from the `dim=480` fallback.
+- Setup:
+  - `NUM_LAYERS=8`
+  - `MODEL_DIM=496`
+  - `NUM_HEADS=8`
+  - `NUM_KV_HEADS=4`
+  - `MLP_MULT=3`
+  - `50` steps on `fineweb10B_sp1024_localeval`
+- Result:
+  - model params `18,238,976`
+  - artifact `10,526,297`
+  - float `val_bpb` `2.677585`
+  - roundtrip `val_bpb` `2.678736`
+  - roundtrip delta `+0.001151`
+- Comparison:
+  - `dim=480`: artifact `9,947,804`, roundtrip `2.690572`
+  - baseline `8L x 512, MLP3`: artifact `9,780,415`, roundtrip `2.519009`
+- Read:
+  - `496` is a better width-trim point than `480`, so the direction itself is coherent.
+  - but it still loses too much quality to threaten the current leader, and the export gap is larger than both baseline and `480`.
+  - that makes `496` a frontier-adjacent fallback, not a winner.
+- Decision: REVISE once more on a final near-baseline width trim (`dim=504`)
+
+## Width Boundary Note (`dim=504`)
+
+- Goal: test the last near-baseline width point after `496`.
+- Setup:
+  - attempted `MODEL_DIM=504` with `NUM_HEADS=8`
+- Result:
+  - configuration is invalid in this trainer because `head_dim = 504 / 8 = 63`, and RoPE requires an even head dimension
+- Read:
+  - the meaningful width boundary for this family is therefore already saturated under the current `8`-head geometry.
+- Decision: no result to keep; move to export-only checks on the `dim=496` checkpoint
+
+## `dim=496` FP16-Embed Export Check
+
+- Goal: test whether the best width-trim fallback can recover some post-quant quality by keeping embeddings in `fp16`.
+- Setup:
+  - export-only eval of `logs/localeval_8l_dim496_mlp3x_50_mlx_model.npz`
+  - `TRAIN_SEQ_LEN=256`
+  - `QUANT_FP16_EMBED=1`
+  - same `8L x 496`, `NUM_HEADS=8`, `NUM_KV_HEADS=4`, `MLP_MULT=3` config on `fineweb10B_sp1024_localeval`
+- Result:
+  - artifact `10,852,312`
+  - float `val_bpb` `2.677585`
+  - roundtrip `val_bpb` `2.678405`
+  - roundtrip delta `+0.000819`
+- Comparison:
+  - baseline `dim=496` export: artifact `10,526,297`, roundtrip `2.678736`, delta `+0.001151`
+- Read:
+  - `fp16_embed` slightly improves roundtrip quality on the `dim=496` fallback, but only by about `0.00033 bpb`.
+  - the cost is about `+326 KB`, so this is a real but modest quality/size trade rather than a clear win.
+  - that keeps `dim=496` alive as a size-aware fallback family, but still not close enough to the `512` leader to become the new default direction.
+- Decision: REVISE once on the complementary export trade, partial `int6`
+
+## `dim=496` Partial-INT6 Export Check
+
+- Goal: test the opposite export trade on the best width-trim fallback, smaller bytes with controlled post-quant degradation.
+- Setup:
+  - export-only eval of `logs/localeval_8l_dim496_mlp3x_50_mlx_model.npz`
+  - `TRAIN_SEQ_LEN=256`
+  - `QUANT_INT6_LAYER_START=4`
+  - `QUANT_INT6_LAYER_END=5`
+  - `QUANT_INT6_TARGET=all`
+  - same `8L x 496`, `NUM_HEADS=8`, `NUM_KV_HEADS=4`, `MLP_MULT=3` config on `fineweb10B_sp1024_localeval`
+- Result:
+  - artifact `9,351,550`
+  - float `val_bpb` `2.677585`
+  - roundtrip `val_bpb` `2.678837`
+  - roundtrip delta `+0.001252`
+- Comparison:
+  - baseline `dim=496` export: artifact `10,526,297`, roundtrip `2.678736`
+  - `dim=496` with `fp16_embed`: artifact `10,852,312`, roundtrip `2.678405`
+  - `dim=480` baseline export: artifact `9,947,804`, roundtrip `2.690572`
+- Read:
+  - this is the strongest size-first point on the width-trim line so far.
+  - compared with plain `dim=496`, it saves about `1.17 MB` for only about `+0.00010 bpb` extra roundtrip loss.
+  - it is still well behind the main `512` leader on absolute quality, but it is now clearly better than the more aggressive `dim=480` fallback on both size and quality.
+- Decision: REVISE on a harder full-shard run of the `dim=496` family
