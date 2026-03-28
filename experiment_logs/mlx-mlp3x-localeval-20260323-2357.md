@@ -1323,3 +1323,49 @@
   - but it is still far from the established `8L` baseline on absolute quality, while artifact size remains worse.
   - that is enough to reject the current shared-depth family on this branch.
 - Decision: REJECT the current shared-depth line; revert the trainer back to baseline
+
+## MLP-Only Tail Smoke Check
+
+- Goal: test a compression-aware architecture tweak on the current `8L x 512`, `MLP_MULT=3` leader by removing attention only from the last two blocks.
+- Setup:
+  - `NUM_LAYERS=8`
+  - `MLP_MULT=3`
+  - `ATTN_DISABLED_LAYER_START=6`
+  - one-step smoke protocol on `fineweb10B_sp1024_smoke`
+- Result:
+  - model params `17,844,272`
+  - artifact `5,084,182`
+  - float `val_bpb` `11.122025`
+  - roundtrip `val_bpb` `11.295300`
+  - roundtrip delta `+0.173276`
+- Baseline smoke comparison:
+  - baseline artifact `5,098,731`
+  - baseline float `val_bpb` `11.015049`
+  - baseline roundtrip `val_bpb` `11.154153`
+  - baseline roundtrip delta `+0.139104`
+- Read:
+  - this saves real parameters and bytes, but the quality hit is already too large on the cheapest proxy.
+  - the family only deserves one milder retry before rejection.
+- Decision: REVISE once with only the final attention block removed
+
+## MLP-Only Tail Mild Follow-up
+
+- Goal: check whether removing just the final attention block keeps most of the quality while preserving some of the size reduction.
+- Setup:
+  - `NUM_LAYERS=8`
+  - `MLP_MULT=3`
+  - `ATTN_DISABLED_LAYER_START=7`
+  - one-step smoke protocol on `fineweb10B_sp1024_smoke`
+- Result:
+  - model params `18,630,712`
+  - artifact `5,353,803`
+  - float `val_bpb` `11.198115`
+  - roundtrip `val_bpb` `11.359474`
+  - roundtrip delta `+0.161359`
+- Comparison:
+  - `ATTN_DISABLED_LAYER_START=6`: roundtrip `11.295300`
+  - baseline smoke: roundtrip `11.154153`
+- Read:
+  - the one-block version is still clearly worse than the baseline and not even better than the two-block tail on absolute quality.
+  - that is enough to reject the current MLP-only tail family before spending a real `localeval` run on it.
+- Decision: REJECT the current MLP-only tail line; revert the trainer back to baseline
