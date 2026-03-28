@@ -1626,3 +1626,27 @@
   - the win is small in quality terms, but it is directionally important because it turns the width-trim line from a pure fallback into a real frontier candidate.
   - the comparison is only one seed so far, so the right next move is confirmation, not promotion to default.
 - Decision: KEEP and confirm with a second-seed full-shard `dim=496` run on the same protocol
+
+## Matched Full-Shard Width-Trim Confirmation (`dim=496`, seed `2024`)
+
+- Goal: check whether the `dim=496` improvement on the matched `seq_len=256` full-shard protocol survives a second seed before running the missing paired `dim=512` control.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=8192`
+  - `TRAIN_SEQ_LEN=256`
+  - `VAL_BATCH_SIZE=65536`
+  - seed `2024`
+  - `8L x 496`, `NUM_HEADS=8`, `NUM_KV_HEADS=4`, `MLP_MULT=3`
+- Result:
+  - artifact `11,272,719`
+  - float `val_bpb` `2.527553`
+  - roundtrip `val_bpb` `2.528927`
+  - roundtrip delta `+0.001374`
+- Comparison:
+  - seed `1337` `dim=496`: artifact `11,263,219`, roundtrip `2.532076`
+- Read:
+  - `dim=496` remains stable on the second seed and is slightly better than its own first-seed roundtrip result.
+  - this is enough to keep the width-trim family active, but not enough to declare it the new default because the matched `dim=512` seed `2024` control is still missing.
+  - the right next step is now explicit: run the paired `dim=512`, seed `2024`, `seq_len=256` control and then decide the frontier on averages instead of single points.
+- Decision: KEEP; run the missing paired `dim=512` seed `2024` control next
