@@ -1158,3 +1158,24 @@
   - so the current late-QAT implementation is learning a more quantization-robust model, but not a better model overall.
   - that is not enough to justify a GPU move yet, because the main metric still loses clearly.
 - Decision: REJECT the current late-QAT line; revert the trainer back to baseline
+
+## Shared-Depth Smoke Check
+
+- Goal: test the smallest possible shared-depth / recurrent-depth path after the earlier novelty lines failed, without changing export or optimizer behavior.
+- Setup:
+  - `NUM_LAYERS=10`
+  - `MLP_MULT=3`
+  - `SHARED_DEPTH_REUSE=2`
+  - intended meaning: last two logical blocks reuse earlier block weights
+  - one-step smoke protocol on `fineweb10B_sp1024_smoke`
+- Result:
+  - artifact `6,962,168`
+  - model params `24,140,368`
+  - float `val_bpb` `11.030652`
+  - roundtrip `val_bpb` `11.224902`
+  - roundtrip delta `+0.194250`
+- Read:
+  - this did not produce the intended parameter sharing.
+  - the parameter count and artifact size both increased substantially, which means the current implementation path is not actually tying weights the way the idea requires.
+  - so this is not a model-quality reject yet; it is an implementation-path reject. The current naive block reuse approach is not the right way to do shared depth in this trainer.
+- Decision: REJECT this implementation path immediately; revert and only revisit shared depth with a real parameter-tying design
