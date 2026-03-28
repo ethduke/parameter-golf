@@ -1416,3 +1416,74 @@
   - that exporter knob is useful infrastructure, but it does not rescue the underlying `NUM_KV_HEADS=2` model family.
   - the architecture itself is still far behind the established local leader on quality.
 - Decision: REJECT the current `NUM_KV_HEADS=2` line; KEEP the export threshold knob for future compression-aware experiments
+
+## Head Geometry Probe (`4` Heads)
+
+- Goal: test whether the current `8L x 512`, `MLP_MULT=3` leader is using the wrong attention head geometry rather than the wrong depth/MLP balance.
+- Setup:
+  - `NUM_LAYERS=8`
+  - `MODEL_DIM=512`
+  - `NUM_HEADS=4`
+  - `NUM_KV_HEADS=4`
+  - `MLP_MULT=3`
+  - `50` steps on `fineweb10B_sp1024_localeval`
+- Result:
+  - model params `21,514,272`
+  - artifact `12,324,105`
+  - float `val_bpb` `2.690730`
+  - roundtrip `val_bpb` `2.691056`
+  - roundtrip delta `+0.000325`
+- Baseline comparison on the same local protocol:
+  - baseline artifact `9,780,415`
+  - baseline roundtrip `2.519009`
+- Read:
+  - this head geometry is not competitive on quality and it also expands the artifact substantially.
+  - it is therefore not a plausible next direction for the current branch.
+- Decision: REJECT `NUM_HEADS=4, NUM_KV_HEADS=4`
+
+## Head Geometry Probe (`16/4`)
+
+- Goal: test the opposite head-dimension direction after the `4`-head configuration missed badly.
+- Setup:
+  - `NUM_LAYERS=8`
+  - `MODEL_DIM=512`
+  - `NUM_HEADS=16`
+  - `NUM_KV_HEADS=4`
+  - `MLP_MULT=3`
+  - `50` steps on `fineweb10B_sp1024_localeval`
+- Result:
+  - model params `18,368,640`
+  - artifact `11,853,830`
+  - float `val_bpb` `2.723723`
+  - roundtrip `val_bpb` `2.723552`
+  - roundtrip delta `-0.000172`
+- Comparison:
+  - `NUM_HEADS=4, NUM_KV_HEADS=4`: roundtrip `2.691056`
+  - baseline `8L x 512, MLP3`: roundtrip `2.519009`
+- Read:
+  - the `16/4` geometry is even worse than the `4/4` variant on absolute quality.
+  - both simple head-geometry changes are now clearly below the current local frontier.
+- Decision: REJECT the current head-geometry line; move back to export-only testing on the established `8L` leader
+
+## Keep-Float Threshold Full-Shard Check
+
+- Goal: test whether the new `INT8_KEEP_FLOAT_MAX_NUMEL` exporter knob helps on the actual best full-shard checkpoint instead of only on the rejected `NUM_KV_HEADS=2` side branch.
+- Setup:
+  - export-only eval of `logs/fullshard_8l_mlp3x_200_mlx_model.npz`
+  - `INT8_KEEP_FLOAT_MAX_NUMEL=8192`
+  - same `8L x 512`, `NUM_HEADS=8`, `NUM_KV_HEADS=4`, `MLP_MULT=3` config on `fineweb10B_sp1024`
+- Result:
+  - artifact `11,160,378`
+  - float `val_bpb` `2.090525`
+  - roundtrip `val_bpb` `2.092806`
+  - roundtrip delta `+0.002281`
+- Baseline comparison on the same checkpoint and dataset:
+  - baseline artifact `11,157,651`
+  - baseline float `val_bpb` `2.071853`
+  - baseline roundtrip `val_bpb` `2.073611`
+  - baseline roundtrip delta `+0.001758`
+- Read:
+  - the lower keep-float threshold does not improve the current best checkpoint.
+  - on this model it is slightly worse on both bytes and roundtrip quality, so it should not replace the current default export for the leading `8L` family.
+  - the knob is still useful infrastructure for future compression-aware experiments, but not a win on the frontier model.
+- Decision: REJECT `INT8_KEEP_FLOAT_MAX_NUMEL=8192` as the default export for the current leader
