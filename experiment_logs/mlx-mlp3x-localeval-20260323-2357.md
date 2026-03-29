@@ -2065,3 +2065,25 @@
   - `q45` still stacks cleanly here.
   - it saves about `1.15 MB` with effectively no extra quality loss on top of the already-confirmed training-path gain.
 - Decision: KEEP on this checkpoint; confirm on the other `coprime_stride` seed before promoting the combined pairing
+
+## Export Stack Check — `coprime_stride` + `q45`, Full-Shard Seed `1337`
+
+- Goal: confirm that the `q45` export stack also holds on the other confirmed `coprime_stride` checkpoint.
+- Setup:
+  - export-only eval of `logs/fullshard_8l_dim496_mlp3x_coprime_100_mlx_model.npz`
+  - dataset `fineweb10B_sp1024`
+  - `QUANT_INT6_LAYER_START=4`
+  - `QUANT_INT6_LAYER_END=5`
+  - `QUANT_INT6_TARGET=all`
+- Result:
+  - artifact `10,107,941`
+  - float `val_bpb` `2.381523`
+  - roundtrip `val_bpb` `2.381657`
+  - roundtrip delta `+0.000134`
+- Comparison:
+  - same `coprime_stride` checkpoint with baseline export: artifact `11,256,564`, roundtrip `2.381618`
+- Read:
+  - the `q45` stack also holds on the second confirmed checkpoint.
+  - two-seed mean for `coprime_stride + q45`: artifact `10,112,318`, roundtrip `2.382927`
+  - compared with baseline export on the same `coprime_stride` checkpoints, that is about `1.15 MB` smaller with only about `+0.000051` mean roundtrip `val_bpb` cost.
+- Decision: KEEP and promote `coprime_stride + q45` as the current best local pairing; next check should test whether the loader gain generalizes to the nearby `dim=512` family
