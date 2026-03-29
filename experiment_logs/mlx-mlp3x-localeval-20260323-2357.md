@@ -1921,3 +1921,66 @@
   - even on the harder full-shard protocol, the integrated bundle still loses clearly on quality while also being slightly larger.
   - that is enough to kill this architecture family in the current environment, despite the stronger claim on the other branch.
 - Decision: REJECT for the current MLX loop; do not port this bundle further from this branch state
+
+## Activation Check — `leaky_relu^2` on `8L x 496, MLP3`
+
+- Goal: test a minimal block-level activation change that should transfer cleanly to H100 if it helps.
+- Setup:
+  - added `MLP_ACTIVATION=leakyrelu2` to switch the MLP nonlinearity from baseline `relu^2`
+  - smoke: `fineweb10B_sp1024_smoke`, `ITERATIONS=1`
+  - real gate: `fineweb10B_sp1024_localeval`, `ITERATIONS=50`, `TRAIN_BATCH_TOKENS=8192`, `TRAIN_SEQ_LEN=256`
+  - architecture otherwise unchanged:
+    - `NUM_LAYERS=8`
+    - `MODEL_DIM=496`
+    - `NUM_HEADS=8`
+    - `NUM_KV_HEADS=4`
+    - `MLP_MULT=3`
+- Smoke result:
+  - artifact `5,364,911`
+  - float `val_bpb` `10.973229`
+  - roundtrip `val_bpb` `11.142372`
+  - roundtrip delta `+0.169143`
+  - this is slightly better than the earlier `dim=496` smoke baseline, so it passed the smoke gate.
+- `localeval` result:
+  - artifact `10,572,103`
+  - float `val_bpb` `2.687110`
+  - roundtrip `val_bpb` `2.687900`
+  - roundtrip delta `+0.000790`
+- Comparison:
+  - current `localeval` `8L x 496`, `MLP3` baseline: artifact `10,526,297`, roundtrip `2.678736`
+- Read:
+  - the small smoke improvement did not carry to the real local gate.
+  - this activation change is slightly slower and clearly worse on the metric that matters.
+- Decision: REJECT and revert the code path
+
+## Loader Check — `coprime_stride` on `8L x 496, MLP3`
+
+- Goal: test a deterministic training-sample reordering scheme that reduces short-run sample correlation without changing the model or optimizer.
+- Setup:
+  - added `TRAIN_LOADER_MODE=coprime_stride`
+  - loader preloads the train tokens and walks starting offsets with a stride chosen to be coprime with the number of valid sequence starts
+  - smoke: `fineweb10B_sp1024_smoke`, `ITERATIONS=1`
+  - real gate: `fineweb10B_sp1024_localeval`, `ITERATIONS=50`, `TRAIN_BATCH_TOKENS=8192`, `TRAIN_SEQ_LEN=256`
+  - architecture otherwise unchanged:
+    - `NUM_LAYERS=8`
+    - `MODEL_DIM=496`
+    - `NUM_HEADS=8`
+    - `NUM_KV_HEADS=4`
+    - `MLP_MULT=3`
+- Smoke result:
+  - artifact `5,372,122`
+  - float `val_bpb` `10.791481`
+  - roundtrip `val_bpb` `10.970466`
+  - roundtrip delta `+0.178985`
+- `localeval` result:
+  - artifact `10,551,085`
+  - float `val_bpb` `2.581955`
+  - roundtrip `val_bpb` `2.581892`
+  - roundtrip delta `-0.000063`
+- Comparison:
+  - current `localeval` `8L x 496`, `MLP3` baseline: artifact `10,526,297`, roundtrip `2.678736`
+- Read:
+  - this is a real improvement, not smoke noise.
+  - the gain is large enough to justify a harder proxy immediately.
+  - because the model and optimizer are unchanged, this is also one of the cleaner MLX-to-H100 transfer candidates on the branch.
+- Decision: KEEP and promote to harder full-shard validation

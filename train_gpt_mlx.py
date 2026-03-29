@@ -56,6 +56,7 @@ class Hyperparameters:
     train_batch_tokens: int = int(os.environ.get("TRAIN_BATCH_TOKENS", 524_288))
     grad_accum_steps: int = int(os.environ.get("GRAD_ACCUM_STEPS", 8))
     train_seq_len: int = int(os.environ.get("TRAIN_SEQ_LEN", os.environ.get("TRAIN_MAX_SEQ_LEN", 1024)))
+    train_loader_mode: str = os.environ.get("TRAIN_LOADER_MODE", "sequential")
     # Chunk each logical MLX microbatch into smaller sub-batches to reduce peak
     # memory pressure without changing the effective optimizer batch.
     mlx_max_microbatch_tokens: int = int(os.environ.get("MLX_MAX_MICROBATCH_TOKENS", 8_192))
@@ -269,13 +270,70 @@ class TokenLoader:
         pattern: str,
         log_fn: Callable[[str], None] | None = None,
         dataset_name: str = "",
+        mode: str = "sequential",
+        seed: int = 1337,
     ):
         self.stream = TokenStream(pattern, log_fn=log_fn, dataset_name=dataset_name)
+        self.mode = mode
+        self.log_fn = log_fn
+        self.seed = seed
+        self.coprime_tokens: np.ndarray | None = None
+        self.coprime_pos = 0
+        self.coprime_cached_seq_len = -1
+        self.coprime_cached_span = 0
+        self.coprime_cached_stride = 1
+        if self.mode not in {"sequential", "coprime_stride"}:
+            raise ValueError(f"unsupported TRAIN_LOADER_MODE={self.mode}")
+        if self.mode == "coprime_stride":
+            if len(self.stream.files) == 1:
+                self.coprime_tokens = self.stream.tokens
+            else:
+                self.coprime_tokens = np.ascontiguousarray(
+                    np.concatenate([load_data_shard(path) for path in self.stream.files], axis=0)
+                )
+            if self.log_fn is not None:
+                self.log_fn(
+                    f"train_loader_mode:coprime_stride train_tokens:{self.coprime_tokens.size} train_shards:{len(self.stream.files)}"
+                )
+
+    def _ensure_coprime_schedule(self, seq_len: int) -> None:
+        if self.coprime_tokens is None:
+            raise ValueError("coprime_stride mode requires in-memory training tokens")
+        if self.coprime_cached_seq_len == seq_len:
+            return
+        span = int(self.coprime_tokens.size - seq_len)
+        if span <= 0:
+            raise ValueError(f"Training split is too short for TRAIN_SEQ_LEN={seq_len}")
+        stride = max(1, int(span * 0.61803398875))
+        if stride >= span:
+            stride = span - 1
+        while math.gcd(stride, span) != 1:
+            stride += 1
+            if stride >= span:
+                stride = 1
+        self.coprime_cached_seq_len = seq_len
+        self.coprime_cached_span = span
+        self.coprime_cached_stride = stride
+        self.coprime_pos = self.seed % span
+        if self.log_fn is not None:
+            self.log_fn(f"train_loader_coprime:seq_len:{seq_len} span:{span} stride:{stride} seed_pos:{self.coprime_pos}")
 
     def next_batch(self, batch_tokens: int, seq_len: int) -> tuple[mx.array, mx.array]:
         usable = (batch_tokens // seq_len) * seq_len
         if usable <= 0:
             raise ValueError(f"token budget too small for seq_len={seq_len}")
+        if self.mode == "coprime_stride":
+            self._ensure_coprime_schedule(seq_len)
+            batch_seqs = usable // seq_len
+            starts = (
+                self.coprime_pos
+                + self.coprime_cached_stride * np.arange(batch_seqs, dtype=np.int64)
+            ) % self.coprime_cached_span
+            self.coprime_pos = int((self.coprime_pos + self.coprime_cached_stride * batch_seqs) % self.coprime_cached_span)
+            offsets = starts[:, None] + np.arange(seq_len, dtype=np.int64)[None, :]
+            x = self.coprime_tokens[offsets]
+            y = self.coprime_tokens[offsets + 1]
+            return mx.array(x, dtype=mx.int32), mx.array(y, dtype=mx.int32)
         chunk = self.stream.take(usable + 1)
         x = chunk[:-1].reshape(-1, seq_len)
         y = chunk[1:].reshape(-1, seq_len)
@@ -1065,7 +1123,13 @@ def main() -> None:
     # ==============================================================================
     mx.random.seed(args.seed)
 
-    train_loader = TokenLoader(args.train_files, log_fn=log, dataset_name=dataset_name)
+    train_loader = TokenLoader(
+        args.train_files,
+        log_fn=log,
+        dataset_name=dataset_name,
+        mode=args.train_loader_mode,
+        seed=args.seed,
+    )
 
     # ==============================================================================
     # MODEL + OPTIMIZER SETUP
@@ -1134,6 +1198,7 @@ def main() -> None:
         f"val_batch_size:{args.val_batch_size} "
         f"warmup_steps:{args.warmup_steps} max_wallclock_seconds:{args.max_wallclock_seconds:.3f}"
     )
+    log(f"train_loader_mode:{args.train_loader_mode}")
     log(f"mlx_max_microbatch_tokens:{args.mlx_max_microbatch_tokens}")
     log(
         f"optimizer:muon+adam muon_matrix_params:{len(opt.matrix_keys)} scalar_params:{len(opt.scalar_keys)} "
@@ -1220,7 +1285,13 @@ def main() -> None:
         mx.eval(warm_val_loss)
         mx.synchronize()
 
-        train_loader = TokenLoader(args.train_files, log_fn=log, dataset_name=dataset_name)
+        train_loader = TokenLoader(
+            args.train_files,
+            log_fn=log,
+            dataset_name=dataset_name,
+            mode=args.train_loader_mode,
+            seed=args.seed,
+        )
     if not args.load_model_path:
         t0 = time.perf_counter()
         step = 0
