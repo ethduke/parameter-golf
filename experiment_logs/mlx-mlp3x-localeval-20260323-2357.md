@@ -1889,3 +1889,35 @@
   - the integrated bundle from the other branch does not transfer cleanly to this short local protocol as configured here.
   - however, unlike the one-knob transfers, this is still the most credible candidate for a longer-schedule check, because the source branch's positive result came from a much longer run.
 - Decision: REVISE on a harder full-shard run before killing the architecture family
+
+## Integrated Architecture Check — Full Feature Bundle, Harder Full-Shard Run
+
+- Goal: test whether the integrated bundle only looked bad because the short `localeval` proxy was undertraining it.
+- Setup:
+  - runner: temporary script from branch `mlx/8l-mlp3-ttt-20260324-2348-opus46`
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=8192`
+  - `TRAIN_SEQ_LEN=256`
+  - same integrated bundle config:
+    - `BIGRAM_VOCAB_SIZE=2048`
+    - `XSA_LAST_N=4`
+    - `ROPE_DIMS=16`
+    - `LN_SCALE=1`
+    - `VE_ENABLED=1`
+    - `VE_DIM=128`
+    - `VE_LAYERS=6,7`
+    - `EMA_ENABLED=0`
+    - `LATE_QAT_THRESHOLD=0`
+- Result:
+  - artifact `11,295,862`
+  - float `val_bpb` `2.567206`
+  - roundtrip `val_bpb` `2.567260`
+  - roundtrip delta `+0.000053`
+- Comparison:
+  - current matched-proxy `8L x 496`, `MLP3` baseline seed `1337`: artifact `11,263,219`, roundtrip `2.532076`
+  - current matched-proxy `8L x 496`, `MLP3` baseline seed `2024`: artifact `11,272,719`, roundtrip `2.528927`
+- Read:
+  - even on the harder full-shard protocol, the integrated bundle still loses clearly on quality while also being slightly larger.
+  - that is enough to kill this architecture family in the current environment, despite the stronger claim on the other branch.
+- Decision: REJECT for the current MLX loop; do not port this bundle further from this branch state
