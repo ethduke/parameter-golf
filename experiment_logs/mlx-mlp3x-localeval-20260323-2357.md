@@ -1745,3 +1745,39 @@
   - `LN_SCALE` is not a subtle miss here; it is clearly worse than the current `dim=496` baseline on the first real local check.
   - so this cheap novelty path does not earn a longer run in the current environment.
 - Decision: REJECT and revert the code path
+
+## Novel Architecture Check — Partial RoPE (`ROPE_DIMS=16`)
+
+- Source check before run:
+  - latest commit on `mlx/8l-mlp3-ttt-20260324-2348-opus46` is still `28d7882`.
+  - after `LN_SCALE` failed, the next cheapest architecture-side transfer from that branch was cached partial RoPE.
+- Goal: test whether reducing rotary application to the first `16` attention dims helps the current `8L x 496`, `MLP3` family.
+- Smoke setup:
+  - dataset `fineweb10B_sp1024_smoke`
+  - `ITERATIONS=5`
+  - `TRAIN_BATCH_TOKENS=8192`
+  - `TRAIN_SEQ_LEN=256`
+  - `ROPE_DIMS=16`
+- Smoke result:
+  - artifact `6,781,321`
+  - float `val_bpb` `4.133306`
+  - roundtrip `val_bpb` `4.141989`
+  - roundtrip delta `+0.008683`
+- Real probe setup:
+  - dataset `fineweb10B_sp1024_localeval`
+  - `ITERATIONS=50`
+  - `TRAIN_BATCH_TOKENS=8192`
+  - `TRAIN_SEQ_LEN=256`
+  - `ROPE_DIMS=16`
+  - model `8L x 496`, `NUM_HEADS=8`, `NUM_KV_HEADS=4`, `MLP_MULT=3`
+- Real probe result:
+  - artifact `10,615,771`
+  - float `val_bpb` `2.740106`
+  - roundtrip `val_bpb` `2.740652`
+  - roundtrip delta `+0.000547`
+- Comparison:
+  - baseline `localeval_8l_dim496_mlp3x_50`: artifact `10,526,297`, roundtrip `2.678736`
+- Read:
+  - partial RoPE is also a clear miss on the first real check; the gap versus baseline is too large to justify a longer run.
+  - this means the cheap single-feature transfers from the other branch are not carrying over cleanly.
+- Decision: REJECT and revert the code path
