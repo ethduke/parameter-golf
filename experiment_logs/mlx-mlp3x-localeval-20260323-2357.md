@@ -2087,3 +2087,30 @@
   - two-seed mean for `coprime_stride + q45`: artifact `10,112,318`, roundtrip `2.382927`
   - compared with baseline export on the same `coprime_stride` checkpoints, that is about `1.15 MB` smaller with only about `+0.000051` mean roundtrip `val_bpb` cost.
 - Decision: KEEP and promote `coprime_stride + q45` as the current best local pairing; next check should test whether the loader gain generalizes to the nearby `dim=512` family
+
+## Transfer Check — `coprime_stride` on `8L x 512, MLP3`
+
+- Goal: test whether the loader gain generalizes beyond the `dim=496` winner to the nearby higher-width architecture family.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=8192`
+  - `TRAIN_SEQ_LEN=256`
+  - `TRAIN_LOADER_MODE=coprime_stride`
+  - architecture:
+    - `NUM_LAYERS=8`
+    - `MODEL_DIM=512`
+    - `NUM_HEADS=8`
+    - `NUM_KV_HEADS=4`
+    - `MLP_MULT=3`
+- Result:
+  - artifact `11,897,883`
+  - float `val_bpb` `2.384830`
+  - roundtrip `val_bpb` `2.385349`
+  - roundtrip delta `+0.000519`
+- Comparison:
+  - matched-proxy `8L x 512`, `MLP3` baseline: artifact `11,909,972`, roundtrip `2.534429`
+- Read:
+  - the loader gain clearly generalizes to the nearby `dim=512` family.
+  - this is strong evidence that `coprime_stride` is a transferable training-path improvement rather than just a lucky local fit to `dim=496`.
+- Decision: KEEP; stack `q45` on this checkpoint next
