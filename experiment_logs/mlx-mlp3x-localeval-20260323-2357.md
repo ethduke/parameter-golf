@@ -1984,3 +1984,32 @@
   - the gain is large enough to justify a harder proxy immediately.
   - because the model and optimizer are unchanged, this is also one of the cleaner MLX-to-H100 transfer candidates on the branch.
 - Decision: KEEP and promote to harder full-shard validation
+
+## Loader Check — `coprime_stride` on `8L x 496, MLP3`, Full-Shard
+
+- Goal: confirm that the coprime-stride gain survives the harder full-shard `100`-step proxy instead of only helping on `localeval`.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=8192`
+  - `TRAIN_SEQ_LEN=256`
+  - `TRAIN_LOADER_MODE=coprime_stride`
+  - architecture otherwise unchanged:
+    - `NUM_LAYERS=8`
+    - `MODEL_DIM=496`
+    - `NUM_HEADS=8`
+    - `NUM_KV_HEADS=4`
+    - `MLP_MULT=3`
+- Result:
+  - artifact `11,256,564`
+  - float `val_bpb` `2.381523`
+  - roundtrip `val_bpb` `2.381618`
+  - roundtrip delta `+0.000095`
+- Comparison:
+  - current matched-proxy `8L x 496`, `MLP3` baseline seed `1337`: artifact `11,263,219`, roundtrip `2.532076`
+  - current matched-proxy `8L x 496`, `MLP3` baseline seed `2024`: artifact `11,272,719`, roundtrip `2.528927`
+- Read:
+  - the improvement survives the harder proxy and is much larger than noise.
+  - this is the strongest training-path gain on the branch in quite a while.
+  - because the architecture and optimizer are unchanged, this is one of the best current candidates for later H100 confirmation.
+- Decision: KEEP and run the seed `2024` full-shard confirmation next
