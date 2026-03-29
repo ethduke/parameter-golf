@@ -1686,3 +1686,62 @@
   - the gain is still modest in absolute quality terms, so this does not erase the older longer-schedule `dim=512` evidence; it establishes `dim=496` as the best current candidate on the specific full-shard `seq_len=256`, `100`-step proxy.
   - the correct next move is not more width-search. It is export refinement on the winning `dim=496` family, starting with the previously promising `q45` partial-int6 setting.
 - Decision: KEEP; promote `dim=496` to the current leader on the matched `seq_len=256` proxy and move to export-only refinement
+
+## `dim=496` Matched-Proxy Export Refinement (`q45`)
+
+- Goal: test whether the earlier promising partial-int6 export (`layers 4..5`, `target=all`) still gives a good size/quality trade on the stronger `dim=496` matched-proxy leader.
+- Setup:
+  - export-only eval of `logs/fullshard_8l_dim496_mlp3x_100_seed2024_seq256_mlx_model.npz`
+  - `TRAIN_SEQ_LEN=256`
+  - `QUANT_INT6_LAYER_START=4`
+  - `QUANT_INT6_LAYER_END=5`
+  - `QUANT_INT6_TARGET=all`
+  - same `8L x 496`, `NUM_HEADS=8`, `NUM_KV_HEADS=4`, `MLP_MULT=3` config on `fineweb10B_sp1024`
+- Result:
+  - artifact `10,122,724`
+  - float `val_bpb` `2.527553`
+  - roundtrip `val_bpb` `2.528980`
+  - roundtrip delta `+0.001427`
+- Comparison:
+  - baseline export on the same checkpoint: artifact `11,272,719`, roundtrip `2.528927`, delta `+0.001374`
+- Read:
+  - `q45` keeps quality effectively flat on this checkpoint while saving about `1.15 MB`.
+  - the tiny roundtrip loss (`~0.00005 bpb`) is well within the range that makes this a serious keep candidate rather than a curiosity.
+  - this is strong enough to justify one confirmation on the other matched-seed checkpoint, but not more export tuning than that.
+- Decision: KEEP; confirm `q45` on the other `dim=496` matched-proxy checkpoint, then stop export micro-tuning
+
+## Novel Architecture Check — `LN_SCALE`
+
+- Source check before run:
+  - latest commit on `mlx/8l-mlp3-ttt-20260324-2348-opus46` is still `28d7882`, which reports that the full feature bundle's quality survives quantization.
+  - from that branch, `LN_SCALE` was the cheapest standalone architecture-side transfer to test first.
+- Goal: test whether `LN_SCALE` alone helps the current `8L x 496`, `MLP3` family, without pulling in the heavier feature bundle.
+- Smoke setup:
+  - dataset `fineweb10B_sp1024_smoke`
+  - `ITERATIONS=5`
+  - `TRAIN_BATCH_TOKENS=8192`
+  - `TRAIN_SEQ_LEN=256`
+  - `LN_SCALE=1`
+- Smoke result:
+  - artifact `5,710,819`
+  - float `val_bpb` `5.143443`
+  - roundtrip `val_bpb` `5.312119`
+  - roundtrip delta `+0.168676`
+- Real probe setup:
+  - dataset `fineweb10B_sp1024_localeval`
+  - `ITERATIONS=50`
+  - `TRAIN_BATCH_TOKENS=8192`
+  - `TRAIN_SEQ_LEN=256`
+  - `LN_SCALE=1`
+  - model `8L x 496`, `NUM_HEADS=8`, `NUM_KV_HEADS=4`, `MLP_MULT=3`
+- Real probe result:
+  - artifact `10,483,163`
+  - float `val_bpb` `2.704834`
+  - roundtrip `val_bpb` `2.705922`
+  - roundtrip delta `+0.001088`
+- Comparison:
+  - baseline `localeval_8l_dim496_mlp3x_50`: artifact `10,526,297`, roundtrip `2.678736`
+- Read:
+  - `LN_SCALE` is not a subtle miss here; it is clearly worse than the current `dim=496` baseline on the first real local check.
+  - so this cheap novelty path does not earn a longer run in the current environment.
+- Decision: REJECT and revert the code path
