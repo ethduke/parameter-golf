@@ -1781,3 +1781,75 @@
   - partial RoPE is also a clear miss on the first real check; the gap versus baseline is too large to justify a longer run.
   - this means the cheap single-feature transfers from the other branch are not carrying over cleanly.
 - Decision: REJECT and revert the code path
+
+## Novel Architecture Check — Lexical Bundle (`SmearGate + BigramHash`)
+
+- Source check before run:
+  - latest commit on `mlx/8l-mlp3-ttt-20260324-2348-opus46` remained `28d7882`.
+  - after cheap single-feature transfers failed, the next coherent novelty step was a lightweight lexical bundle rather than another isolated knob.
+- Goal: test whether `SmearGate + BigramHash` helps the current `8L x 496`, `MLP3` family.
+- Smoke setup:
+  - dataset `fineweb10B_sp1024_smoke`
+  - `ITERATIONS=5`
+  - `BIGRAM_VOCAB_SIZE=2048`
+  - `BIGRAM_DIM=128`
+  - `SMEAR_ENABLED=1`
+- Smoke result:
+  - artifact `5,900,418`
+  - float `val_bpb` `4.245186`
+  - roundtrip `val_bpb` `4.264040`
+  - roundtrip delta `+0.018854`
+- Real probe setup:
+  - dataset `fineweb10B_sp1024_localeval`
+  - `ITERATIONS=50`
+  - same lexical-bundle config on `8L x 496`, `NUM_HEADS=8`, `NUM_KV_HEADS=4`, `MLP_MULT=3`
+- Real probe result:
+  - artifact `10,422,456`
+  - float `val_bpb` `2.707991`
+  - roundtrip `val_bpb` `2.708264`
+  - roundtrip delta `+0.000273`
+- Comparison:
+  - baseline `localeval_8l_dim496_mlp3x_50`: artifact `10,526,297`, roundtrip `2.678736`
+- Read:
+  - the lexical bundle is slightly smaller, but it loses far too much quality to be competitive.
+  - that makes it a reject in the current local environment, even before adding more of the feature stack.
+- Decision: REJECT and revert the code path
+
+## Novel Architecture Check — Lexical Bundle + ValueEmbedding (`VE_LAYERS=6,7`)
+
+- Goal: test whether adding `ValueEmbedding` to the lexical bundle recovers the quality loss and gets closer to the stronger full-feature branch.
+- Smoke setup:
+  - dataset `fineweb10B_sp1024_smoke`
+  - `ITERATIONS=5`
+  - `BIGRAM_VOCAB_SIZE=2048`
+  - `BIGRAM_DIM=128`
+  - `SMEAR_ENABLED=1`
+  - `VE_ENABLED=1`
+  - `VE_DIM=128`
+  - `VE_LAYERS=6,7`
+- Smoke result:
+  - float `val_bpb` `4.594386`
+  - serialization initially crashed with `std::bad_cast`
+  - root cause: non-array entries in `model.state` were being passed to `mx.savez`
+- Read:
+  - even before fixing serialization, the float smoke result was clearly worse than both the plain lexical bundle and the baseline family.
+  - the serialization bug is useful infrastructure to fix, but it does not rescue the architecture idea itself.
+- Decision: REJECT from smoke; keep only the serialization fix
+
+## Novel Architecture Check — `XSA_LAST_N=2`
+
+- Goal: test `XSA` as a more distinct architecture-side transfer from the other branch, without mixing in the lexical bundle.
+- Smoke setup:
+  - dataset `fineweb10B_sp1024_smoke`
+  - `ITERATIONS=5`
+  - `XSA_LAST_N=2`
+  - baseline `8L x 496`, `MLP3` otherwise unchanged
+- Smoke result:
+  - artifact `6,365,693`
+  - float `val_bpb` `4.156257`
+  - roundtrip `val_bpb` `4.210553`
+  - roundtrip delta `+0.054296`
+- Read:
+  - `XSA` does not need a real `localeval` run here; the smoke roundtrip degradation is already too large for a keep decision.
+  - this is another reject, and it reinforces that the strong result on the other branch is likely coming from interactions in the full bundle rather than any single transferred feature.
+- Decision: REJECT and revert the code path
