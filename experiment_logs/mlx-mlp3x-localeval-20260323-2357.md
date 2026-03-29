@@ -2013,3 +2013,34 @@
   - this is the strongest training-path gain on the branch in quite a while.
   - because the architecture and optimizer are unchanged, this is one of the best current candidates for later H100 confirmation.
 - Decision: KEEP and run the seed `2024` full-shard confirmation next
+
+## Loader Check — `coprime_stride` on `8L x 496, MLP3`, Full-Shard Seed Confirmation
+
+- Goal: verify that the harder-proxy `coprime_stride` gain survives a second seed before recommending GPU follow-up.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=8192`
+  - `TRAIN_SEQ_LEN=256`
+  - `SEED=2024`
+  - `TRAIN_LOADER_MODE=coprime_stride`
+  - architecture otherwise unchanged:
+    - `NUM_LAYERS=8`
+    - `MODEL_DIM=496`
+    - `NUM_HEADS=8`
+    - `NUM_KV_HEADS=4`
+    - `MLP_MULT=3`
+- Result:
+  - artifact `11,265,584`
+  - float `val_bpb` `2.383107`
+  - roundtrip `val_bpb` `2.384133`
+  - roundtrip delta `+0.001026`
+- Comparison:
+  - current matched-proxy `8L x 496`, `MLP3` baseline seed `2024`: artifact `11,272,719`, roundtrip `2.528927`
+  - previous `coprime_stride` seed `1337`: artifact `11,256,564`, roundtrip `2.381618`
+- Read:
+  - the gain survives the second seed with essentially unchanged artifact size.
+  - two-seed mean for `coprime_stride`: artifact `11,261,074`, roundtrip `2.382876`
+  - that is far ahead of the earlier matched-proxy `dim=496` baseline mean: artifact `11,267,969`, roundtrip `2.530502`
+  - this is now strong enough to justify a later `1xH100` follow-up once we finish the cheapest MLX-side stacking checks.
+- Decision: KEEP; treat `coprime_stride` as the current top transferable training-path gain and test export stacking next
