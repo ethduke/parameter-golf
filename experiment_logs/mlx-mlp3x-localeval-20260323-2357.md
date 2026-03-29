@@ -1650,3 +1650,39 @@
   - this is enough to keep the width-trim family active, but not enough to declare it the new default because the matched `dim=512` seed `2024` control is still missing.
   - the right next step is now explicit: run the paired `dim=512`, seed `2024`, `seq_len=256` control and then decide the frontier on averages instead of single points.
 - Decision: KEEP; run the missing paired `dim=512` seed `2024` control next
+
+## Matched Full-Shard Width-Trim Frontier (`dim=496` vs `dim=512`, two seeds)
+
+- Goal: settle the width-trim line on a fully matched two-seed full-shard protocol before moving to export-only refinement.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=8192`
+  - `TRAIN_SEQ_LEN=256`
+  - `VAL_BATCH_SIZE=65536`
+  - seeds `1337` and `2024`
+  - compared:
+    - `8L x 496`, `NUM_HEADS=8`, `NUM_KV_HEADS=4`, `MLP_MULT=3`
+    - `8L x 512`, `NUM_HEADS=8`, `NUM_KV_HEADS=4`, `MLP_MULT=3`
+- Seed `2024` matched control:
+  - `8L x 512`, `MLP_MULT=3`:
+    - artifact `11,917,239`
+    - float `val_bpb` `2.534723`
+    - roundtrip `val_bpb` `2.535625`
+    - roundtrip delta `+0.000902`
+- Two-seed averages:
+  - `8L x 496`, `MLP_MULT=3`:
+    - mean artifact `11,267,969`
+    - mean float `val_bpb` `2.529839`
+    - mean roundtrip `val_bpb` `2.530502`
+    - mean roundtrip delta `+0.000663`
+  - `8L x 512`, `MLP_MULT=3`:
+    - mean artifact `11,913,606`
+    - mean float `val_bpb` `2.534154`
+    - mean roundtrip `val_bpb` `2.535027`
+    - mean roundtrip delta `+0.000873`
+- Read:
+  - the width-trim improvement is now real on this protocol: `dim=496` wins on both bytes and quality across two matched seeds.
+  - the gain is still modest in absolute quality terms, so this does not erase the older longer-schedule `dim=512` evidence; it establishes `dim=496` as the best current candidate on the specific full-shard `seq_len=256`, `100`-step proxy.
+  - the correct next move is not more width-search. It is export refinement on the winning `dim=496` family, starting with the previously promising `q45` partial-int6 setting.
+- Decision: KEEP; promote `dim=496` to the current leader on the matched `seq_len=256` proxy and move to export-only refinement
