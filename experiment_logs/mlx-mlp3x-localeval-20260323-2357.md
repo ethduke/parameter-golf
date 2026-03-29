@@ -1853,3 +1853,39 @@
   - `XSA` does not need a real `localeval` run here; the smoke roundtrip degradation is already too large for a keep decision.
   - this is another reject, and it reinforces that the strong result on the other branch is likely coming from interactions in the full bundle rather than any single transferred feature.
 - Decision: REJECT and revert the code path
+
+## Integrated Architecture Check — Full Feature Bundle (temporary runner from `mlx/8l-mlp3-ttt-20260324-2348-opus46`)
+
+- Source check before run:
+  - latest commit on `mlx/8l-mlp3-ttt-20260324-2348-opus46` remained `28d7882`.
+  - instead of re-porting the whole branch into this one, I ran that branch's trainer directly as a temporary script to test the integrated architecture on the current protocol.
+- Config tested:
+  - `8L x 496`, `MLP3`
+  - `BIGRAM_VOCAB_SIZE=2048`
+  - `XSA_LAST_N=4`
+  - `ROPE_DIMS=16`
+  - `LN_SCALE=1`
+  - `VE_ENABLED=1`
+  - `VE_DIM=128`
+  - `VE_LAYERS=6,7` (best-effort guess; exact value was not recorded in that branch log)
+  - `EMA_ENABLED=0`
+  - `LATE_QAT_THRESHOLD=0`
+- Smoke result:
+  - artifact `6,357,440`
+  - float `val_bpb` `4.367815`
+  - roundtrip `val_bpb` `4.368111`
+  - roundtrip delta `+0.000297`
+- Real probe result:
+  - runner: temporary script from branch `mlx/8l-mlp3-ttt-20260324-2348-opus46`
+  - dataset `fineweb10B_sp1024_localeval`
+  - `ITERATIONS=50`
+  - artifact `10,544,586`
+  - float `val_bpb` `2.734394`
+  - roundtrip `val_bpb` `2.734719`
+  - roundtrip delta `+0.000325`
+- Comparison:
+  - current `localeval` `8L x 496`, `MLP3` baseline: artifact `10,526,297`, roundtrip `2.678736`
+- Read:
+  - the integrated bundle from the other branch does not transfer cleanly to this short local protocol as configured here.
+  - however, unlike the one-knob transfers, this is still the most credible candidate for a longer-schedule check, because the source branch's positive result came from a much longer run.
+- Decision: REVISE on a harder full-shard run before killing the architecture family
