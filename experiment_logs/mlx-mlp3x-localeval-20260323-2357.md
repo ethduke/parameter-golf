@@ -2044,3 +2044,24 @@
   - that is far ahead of the earlier matched-proxy `dim=496` baseline mean: artifact `11,267,969`, roundtrip `2.530502`
   - this is now strong enough to justify a later `1xH100` follow-up once we finish the cheapest MLX-side stacking checks.
 - Decision: KEEP; treat `coprime_stride` as the current top transferable training-path gain and test export stacking next
+
+## Export Stack Check — `coprime_stride` + `q45`, Full-Shard Seed `2024`
+
+- Goal: test whether the previously useful `q45` export still stacks cleanly on top of the confirmed `coprime_stride` training-path gain.
+- Setup:
+  - export-only eval of `logs/fullshard_8l_dim496_mlp3x_coprime_100_seed2024_mlx_model.npz`
+  - dataset `fineweb10B_sp1024`
+  - `QUANT_INT6_LAYER_START=4`
+  - `QUANT_INT6_LAYER_END=5`
+  - `QUANT_INT6_TARGET=all`
+- Result:
+  - artifact `10,116,696`
+  - float `val_bpb` `2.383107`
+  - roundtrip `val_bpb` `2.384196`
+  - roundtrip delta `+0.001089`
+- Comparison:
+  - same `coprime_stride` checkpoint with baseline export: artifact `11,265,584`, roundtrip `2.384133`
+- Read:
+  - `q45` still stacks cleanly here.
+  - it saves about `1.15 MB` with effectively no extra quality loss on top of the already-confirmed training-path gain.
+- Decision: KEEP on this checkpoint; confirm on the other `coprime_stride` seed before promoting the combined pairing
