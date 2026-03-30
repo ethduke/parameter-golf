@@ -2136,3 +2136,34 @@
   - it saves about `1.23 MB` with effectively no meaningful quality loss.
   - this is now consistent with the `dim=496` result: the main transferable finding is the training-path change, and `q45` remains a clean size-saving add-on.
 - Decision: KEEP; finish one last seed-level transfer check on `dim=512` and then stop using MLX for proof-of-transfer
+
+## Transfer Check — `coprime_stride` on `8L x 512, MLP3`, Seed `2024`
+
+- Goal: confirm that the `dim=512` transfer result survives a second seed before stopping MLX-side proof work.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=8192`
+  - `TRAIN_SEQ_LEN=256`
+  - `SEED=2024`
+  - `TRAIN_LOADER_MODE=coprime_stride`
+  - architecture:
+    - `NUM_LAYERS=8`
+    - `MODEL_DIM=512`
+    - `NUM_HEADS=8`
+    - `NUM_KV_HEADS=4`
+    - `MLP_MULT=3`
+- Result:
+  - artifact `11,909,281`
+  - float `val_bpb` `2.384465`
+  - roundtrip `val_bpb` `2.385414`
+  - roundtrip delta `+0.000949`
+- Comparison:
+  - matched-proxy `8L x 512`, `MLP3` baseline seed `2024`: artifact `11,917,239`, roundtrip `2.535625`
+  - previous `dim=512 + coprime_stride` seed `1337`: artifact `11,897,883`, roundtrip `2.385349`
+- Read:
+  - the loader gain survives the second seed on the wider family too.
+  - two-seed mean for `dim=512 + coprime_stride`: artifact `11,903,582`, roundtrip `2.385381`
+  - that is far ahead of the earlier matched `dim=512` baseline mean: artifact `11,913,606`, roundtrip `2.535027`
+  - MLX-side proof-of-transfer is now basically saturated for this idea.
+- Decision: KEEP; finish the symmetric `q45` stack on this seed and then treat `1xH100` as the next real validation step
