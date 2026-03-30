@@ -2114,3 +2114,25 @@
   - the loader gain clearly generalizes to the nearby `dim=512` family.
   - this is strong evidence that `coprime_stride` is a transferable training-path improvement rather than just a lucky local fit to `dim=496`.
 - Decision: KEEP; stack `q45` on this checkpoint next
+
+## Export Stack Check — `dim=512` `coprime_stride` + `q45`
+
+- Goal: test whether the same `q45` export stack also generalizes when the loader gain is applied to the nearby `dim=512` family.
+- Setup:
+  - export-only eval of `logs/fullshard_8l_dim512_mlp3x_coprime_100_seq256_mlx_model.npz`
+  - dataset `fineweb10B_sp1024`
+  - `QUANT_INT6_LAYER_START=4`
+  - `QUANT_INT6_LAYER_END=5`
+  - `QUANT_INT6_TARGET=all`
+- Result:
+  - artifact `10,669,518`
+  - float `val_bpb` `2.384830`
+  - roundtrip `val_bpb` `2.385395`
+  - roundtrip delta `+0.000565`
+- Comparison:
+  - same `dim=512 + coprime_stride` checkpoint with baseline export: artifact `11,897,883`, roundtrip `2.385349`
+- Read:
+  - the export stack also generalizes to the nearby wider family.
+  - it saves about `1.23 MB` with effectively no meaningful quality loss.
+  - this is now consistent with the `dim=496` result: the main transferable finding is the training-path change, and `q45` remains a clean size-saving add-on.
+- Decision: KEEP; finish one last seed-level transfer check on `dim=512` and then stop using MLX for proof-of-transfer
