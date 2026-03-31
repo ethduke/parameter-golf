@@ -2190,3 +2190,36 @@
   - two-seed mean for `dim=512 + coprime_stride + q45`: artifact `10,674,431`, roundtrip `2.385416`
   - compared with baseline export on the same `dim=512 + coprime_stride` checkpoints, that is about `1.23 MB` smaller with essentially no quality change.
 - Decision: KEEP; MLX has now done enough proof work for this idea, so the next local step should return to a new architecture-side method rather than more transfer confirmation
+
+## Norm Check — Peri-LN Style Output Norms on `8L x 496, MLP3 + coprime_stride`
+
+- Goal: test a minimal Peri-LN-style norm placement change after the now-confirmed `coprime_stride` results.
+- Setup:
+  - added `NORM_STRATEGY=peri` as a toggle
+  - implementation: keep existing input RMSNorms and add RMSNorm on each sublayer output before residual addition
+  - smoke: `fineweb10B_sp1024_smoke`, `ITERATIONS=1`
+  - real gate: `fineweb10B_sp1024_localeval`, `ITERATIONS=50`, `TRAIN_BATCH_TOKENS=8192`, `TRAIN_SEQ_LEN=256`
+  - architecture otherwise unchanged:
+    - `NUM_LAYERS=8`
+    - `MODEL_DIM=496`
+    - `NUM_HEADS=8`
+    - `NUM_KV_HEADS=4`
+    - `MLP_MULT=3`
+    - `TRAIN_LOADER_MODE=coprime_stride`
+- Smoke result:
+  - artifact `5,372,731`
+  - float `val_bpb` `4.923381`
+  - roundtrip `val_bpb` `6.307974`
+  - roundtrip delta `+1.384593`
+  - smoke was much better in absolute terms than baseline, so it passed.
+- `localeval` result:
+  - artifact `11,472,307`
+  - float `val_bpb` `2.662285`
+  - roundtrip `val_bpb` `2.662914`
+  - roundtrip delta `+0.000629`
+- Comparison:
+  - current `localeval` `8L x 496`, `MLP3`, `coprime_stride` baseline: artifact `10,551,085`, roundtrip `2.581892`
+- Read:
+  - the smoke win did not survive the real gate.
+  - this implementation is slower, larger, and clearly worse on the metric that matters here.
+- Decision: REJECT and revert the code path
