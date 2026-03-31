@@ -2167,3 +2167,26 @@
   - that is far ahead of the earlier matched `dim=512` baseline mean: artifact `11,913,606`, roundtrip `2.535027`
   - MLX-side proof-of-transfer is now basically saturated for this idea.
 - Decision: KEEP; finish the symmetric `q45` stack on this seed and then treat `1xH100` as the next real validation step
+
+## Export Stack Check — `dim=512` `coprime_stride` + `q45`, Seed `2024`
+
+- Goal: finish the symmetric `q45` stack check on the second confirmed `dim=512 + coprime_stride` checkpoint.
+- Setup:
+  - export-only eval of `logs/fullshard_8l_dim512_mlp3x_coprime_100_seed2024_seq256_mlx_model.npz`
+  - dataset `fineweb10B_sp1024`
+  - `QUANT_INT6_LAYER_START=4`
+  - `QUANT_INT6_LAYER_END=5`
+  - `QUANT_INT6_TARGET=all`
+- Result:
+  - artifact `10,679,345`
+  - float `val_bpb` `2.384465`
+  - roundtrip `val_bpb` `2.385437`
+  - roundtrip delta `+0.000973`
+- Comparison:
+  - same `dim=512 + coprime_stride` checkpoint with baseline export: artifact `11,909,281`, roundtrip `2.385414`
+  - previous `dim=512 + coprime_stride + q45` seed `1337`: artifact `10,669,518`, roundtrip `2.385395`
+- Read:
+  - the export stack is now symmetric across both `dim=512` seeds too.
+  - two-seed mean for `dim=512 + coprime_stride + q45`: artifact `10,674,431`, roundtrip `2.385416`
+  - compared with baseline export on the same `dim=512 + coprime_stride` checkpoints, that is about `1.23 MB` smaller with essentially no quality change.
+- Decision: KEEP; MLX has now done enough proof work for this idea, so the next local step should return to a new architecture-side method rather than more transfer confirmation
