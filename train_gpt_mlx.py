@@ -76,6 +76,10 @@ class Hyperparameters:
     num_kv_heads: int = int(os.environ.get("NUM_KV_HEADS", 4))
     mlp_mult: int = int(os.environ.get("MLP_MULT", 2))
     mlp_hidden_dim: int = int(os.environ.get("MLP_HIDDEN_DIM", "0"))
+    mlp_activation: str = os.environ.get("MLP_ACTIVATION", "relu2")
+    xielu_beta: float = float(os.environ.get("XIELU_BETA", 0.5))
+    xielu_alpha_p_init: float = float(os.environ.get("XIELU_ALPHA_P_INIT", 0.8))
+    xielu_alpha_n_init: float = float(os.environ.get("XIELU_ALPHA_N_INIT", 0.8))
     tie_embeddings: bool = bool(int(os.environ.get("TIE_EMBEDDINGS", "1")))
     tied_embed_init_std: float = float(os.environ.get("TIED_EMBED_INIT_STD", 0.005))
     logit_chunk_tokens: int = int(os.environ.get("LOGIT_CHUNK_TOKENS", 0))
@@ -359,6 +363,10 @@ class RMSNormNoWeight(nn.Module):
         return rms_norm(x)
 
 
+def softplus(x: mx.array) -> mx.array:
+    return mx.maximum(x, 0) + mx.log1p(mx.exp(-mx.abs(x)))
+
+
 class CausalSelfAttention(nn.Module):
     # - separate q/k/v projections
     # - RMSNorm on q and k before attention
@@ -407,15 +415,47 @@ class CausalSelfAttention(nn.Module):
 
 class MLP(nn.Module):
     # Baseline MLP uses relu^2 instead of GELU/SiLU. It is cheap and works well in this setup.
-    def __init__(self, dim: int, mlp_mult: int, mlp_hidden_dim: int):
+    def __init__(
+        self,
+        dim: int,
+        mlp_mult: int,
+        mlp_hidden_dim: int,
+        mlp_activation: str,
+        xielu_beta: float,
+        xielu_alpha_p_init: float,
+        xielu_alpha_n_init: float,
+    ):
         super().__init__()
         hidden = mlp_hidden_dim if mlp_hidden_dim > 0 else dim * mlp_mult
+        if mlp_activation not in {"relu2", "xielu"}:
+            raise ValueError(f"unsupported MLP_ACTIVATION={mlp_activation}")
         self.fc = CastedLinear(dim, hidden)
         self.proj = CastedLinear(hidden, dim)
+        self.mlp_activation = mlp_activation
+        self.xielu_beta = xielu_beta
+        if mlp_activation == "xielu":
+            if xielu_alpha_n_init <= xielu_beta:
+                raise ValueError("XIELU_ALPHA_N_INIT must be greater than XIELU_BETA")
+            alpha_p_raw = np.log(np.expm1(xielu_alpha_p_init)).astype(np.float32)
+            alpha_n_raw = np.log(np.expm1(xielu_alpha_n_init - xielu_beta)).astype(np.float32)
+            self.xielu_alpha_p = mx.array(alpha_p_raw, dtype=mx.float32)
+            self.xielu_alpha_n = mx.array(alpha_n_raw, dtype=mx.float32)
 
     def __call__(self, x: mx.array) -> mx.array:
-        x = nn.relu(self.fc(x))
-        return self.proj(x * x)
+        x = self.fc(x)
+        if self.mlp_activation == "relu2":
+            x = nn.relu(x)
+            x = x * x
+        else:
+            alpha_p = softplus(self.xielu_alpha_p).astype(x.dtype)
+            alpha_n = (self.xielu_beta + softplus(self.xielu_alpha_n)).astype(x.dtype)
+            beta = mx.array(self.xielu_beta, dtype=x.dtype)
+            zero = mx.zeros_like(x)
+            neg_x = mx.minimum(x, mx.array(-1e-6, dtype=x.dtype))
+            pos = alpha_p * x * x + beta * x
+            neg = alpha_n * mx.expm1(neg_x) - alpha_n * x + beta * x
+            x = mx.where(x > zero, pos, neg)
+        return self.proj(x)
 
 
 class Block(nn.Module):
@@ -426,6 +466,10 @@ class Block(nn.Module):
         num_kv_heads: int,
         mlp_mult: int,
         mlp_hidden_dim: int,
+        mlp_activation: str,
+        xielu_beta: float,
+        xielu_alpha_p_init: float,
+        xielu_alpha_n_init: float,
         rope_base: float,
         qk_gain_init: float,
     ):
@@ -433,7 +477,7 @@ class Block(nn.Module):
         self.attn_norm = RMSNormNoWeight()
         self.mlp_norm = RMSNormNoWeight()
         self.attn = CausalSelfAttention(dim, num_heads, num_kv_heads, rope_base, qk_gain_init)
-        self.mlp = MLP(dim, mlp_mult, mlp_hidden_dim)
+        self.mlp = MLP(dim, mlp_mult, mlp_hidden_dim, mlp_activation, xielu_beta, xielu_alpha_p_init, xielu_alpha_n_init)
         self.attn_scale = mx.ones((dim,), dtype=mx.float32)
         self.mlp_scale = mx.ones((dim,), dtype=mx.float32)
         self.resid_mix = mx.array(np.stack((np.ones((dim,), dtype=np.float32), np.zeros((dim,), dtype=np.float32))))
@@ -453,7 +497,8 @@ class GPT(nn.Module):
     # - decoder half consumes reversed skips with learned skip_weights
     # - tied embeddings for the LM head (the baseline default setup)
     def __init__(self, vocab_size: int, num_layers: int, dim: int, num_heads: int, num_kv_heads: int, mlp_mult: int,
-                 mlp_hidden_dim: int,
+                 mlp_hidden_dim: int, mlp_activation: str, xielu_beta: float, xielu_alpha_p_init: float,
+                 xielu_alpha_n_init: float,
                  logit_chunk_tokens: int, logit_softcap: float, rope_base: float, tied_embed_init_std: float,
                  qk_gain_init: float):
         super().__init__()
@@ -468,7 +513,19 @@ class GPT(nn.Module):
         self.num_skip_weights = min(self.num_encoder_layers, self.num_decoder_layers)
         self.skip_weights = mx.ones((self.num_skip_weights, dim), dtype=mx.float32)
         self.blocks = [
-            Block(dim, num_heads, num_kv_heads, mlp_mult, mlp_hidden_dim, rope_base, qk_gain_init)
+            Block(
+                dim,
+                num_heads,
+                num_kv_heads,
+                mlp_mult,
+                mlp_hidden_dim,
+                mlp_activation,
+                xielu_beta,
+                xielu_alpha_p_init,
+                xielu_alpha_n_init,
+                rope_base,
+                qk_gain_init,
+            )
             for i in range(num_layers)
         ]
         self.final_norm = RMSNormNoWeight()
@@ -1142,6 +1199,10 @@ def main() -> None:
         num_kv_heads=args.num_kv_heads,
         mlp_mult=args.mlp_mult,
         mlp_hidden_dim=args.mlp_hidden_dim,
+        mlp_activation=args.mlp_activation,
+        xielu_beta=args.xielu_beta,
+        xielu_alpha_p_init=args.xielu_alpha_p_init,
+        xielu_alpha_n_init=args.xielu_alpha_n_init,
         logit_chunk_tokens=args.logit_chunk_tokens,
         logit_softcap=args.logit_softcap,
         rope_base=args.rope_base,
@@ -1186,7 +1247,10 @@ def main() -> None:
         f"dim:{args.model_dim} heads:{args.num_heads} kv_heads:{args.num_kv_heads} "
         f"seq_len:{args.train_seq_len} tie_embeddings:{args.tie_embeddings}"
     )
-    log(f"mlp_config:mult:{args.mlp_mult} hidden_dim:{args.mlp_hidden_dim if args.mlp_hidden_dim > 0 else args.model_dim * args.mlp_mult}")
+    log(
+        f"mlp_config:mult:{args.mlp_mult} hidden_dim:{args.mlp_hidden_dim if args.mlp_hidden_dim > 0 else args.model_dim * args.mlp_mult} "
+        f"activation:{args.mlp_activation}"
+    )
     log(f"code_bytes:{code_bytes} model_param_bytes:{model_param_bytes}")
     for group_name, group_params, group_bytes in param_groups[:PARAM_GROUP_LOG_LIMIT]:
         log(f"param_group:{group_name} params:{group_params} bytes:{group_bytes}")

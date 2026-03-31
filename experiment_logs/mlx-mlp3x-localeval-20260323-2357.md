@@ -2223,3 +2223,39 @@
   - the smoke win did not survive the real gate.
   - this implementation is slower, larger, and clearly worse on the metric that matters here.
 - Decision: REJECT and revert the code path
+
+## Activation Check — xIELU on `8L x 496, MLP3 + coprime_stride`
+
+- Goal: test the paper-backed xIELU activation as a drop-in `ReLU^2` replacement on the current leading family.
+- Setup:
+  - added `MLP_ACTIVATION=xielu`
+  - implementation follows the paper's Appendix A.3 shape with two trainable scalars per layer and default init:
+    - `XIELU_BETA=0.5`
+    - `XIELU_ALPHA_P_INIT=0.8`
+    - `XIELU_ALPHA_N_INIT=0.8`
+  - smoke: `fineweb10B_sp1024_smoke`, `ITERATIONS=1`
+  - real gate: `fineweb10B_sp1024_localeval`, `ITERATIONS=50`, `TRAIN_BATCH_TOKENS=8192`, `TRAIN_SEQ_LEN=256`
+  - architecture otherwise unchanged:
+    - `NUM_LAYERS=8`
+    - `MODEL_DIM=496`
+    - `NUM_HEADS=8`
+    - `NUM_KV_HEADS=4`
+    - `MLP_MULT=3`
+    - `TRAIN_LOADER_MODE=coprime_stride`
+- Smoke result:
+  - artifact `5,374,772`
+  - float `val_bpb` `10.718552`
+  - roundtrip `val_bpb` `10.971843`
+  - roundtrip delta `+0.253291`
+  - smoke was roughly tied with baseline, so it deserved one real local gate.
+- `localeval` result:
+  - artifact `10,630,241`
+  - float `val_bpb` `2.568233`
+  - roundtrip `val_bpb` `2.569307`
+  - roundtrip delta `+0.001075`
+- Comparison:
+  - current `localeval` `8L x 496`, `MLP3`, `coprime_stride` baseline: artifact `10,551,085`, roundtrip `2.581892`
+- Read:
+  - xIELU is a real improvement on the current local gate, not just paper prior.
+  - the gain is modest but meaningful, and the artifact increase is tiny relative to the quality improvement.
+- Decision: KEEP and promote to harder full-shard validation
