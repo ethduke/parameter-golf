@@ -2288,3 +2288,25 @@
   - the artifact increase is real but still modest relative to the quality gain.
   - this is now the best architecture-side change on top of the transferable loader improvement.
 - Decision: KEEP and stack the best export path next
+
+## Export Stack Check — xIELU + `coprime_stride` + `q45`
+
+- Goal: test whether the best current export path still stacks cleanly on the new best architecture/training combination.
+- Setup:
+  - export-only eval of `logs/fullshard_8l_dim496_mlp3x_coprime_xielu_100_mlx_model.npz`
+  - dataset `fineweb10B_sp1024`
+  - `QUANT_INT6_LAYER_START=4`
+  - `QUANT_INT6_LAYER_END=5`
+  - `QUANT_INT6_TARGET=all`
+- Result:
+  - artifact `10,227,014`
+  - float `val_bpb` `2.372964`
+  - roundtrip `val_bpb` `2.374174`
+  - roundtrip delta `+0.001210`
+- Comparison:
+  - same `xIELU + coprime_stride` checkpoint with baseline export: artifact `11,369,120`, roundtrip `2.374201`
+- Read:
+  - `q45` still stacks cleanly on top of the new best architecture/training combination.
+  - it saves about `1.14 MB` while staying effectively tied on roundtrip quality.
+  - this is now the strongest complete MLX pairing on the branch.
+- Decision: KEEP; stop spending MLX time on more proof and treat `1xH100` as the next validation step
