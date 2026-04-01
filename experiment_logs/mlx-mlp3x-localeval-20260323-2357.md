@@ -2259,3 +2259,32 @@
   - xIELU is a real improvement on the current local gate, not just paper prior.
   - the gain is modest but meaningful, and the artifact increase is tiny relative to the quality improvement.
 - Decision: KEEP and promote to harder full-shard validation
+
+## Activation Check — xIELU on `8L x 496, MLP3 + coprime_stride`, Full-Shard
+
+- Goal: test whether xIELU still improves the current `coprime_stride` leader on the harder full-shard `100`-step proxy.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=8192`
+  - `TRAIN_SEQ_LEN=256`
+  - `MLP_ACTIVATION=xielu`
+  - architecture otherwise unchanged:
+    - `NUM_LAYERS=8`
+    - `MODEL_DIM=496`
+    - `NUM_HEADS=8`
+    - `NUM_KV_HEADS=4`
+    - `MLP_MULT=3`
+    - `TRAIN_LOADER_MODE=coprime_stride`
+- Result:
+  - artifact `11,369,120`
+  - float `val_bpb` `2.372964`
+  - roundtrip `val_bpb` `2.374201`
+  - roundtrip delta `+0.001237`
+- Comparison:
+  - current `full-shard` `8L x 496`, `MLP3`, `coprime_stride` baseline seed `1337`: artifact `11,256,564`, roundtrip `2.381618`
+- Read:
+  - xIELU survives the harder proxy and improves absolute quality further.
+  - the artifact increase is real but still modest relative to the quality gain.
+  - this is now the best architecture-side change on top of the transferable loader improvement.
+- Decision: KEEP and stack the best export path next
