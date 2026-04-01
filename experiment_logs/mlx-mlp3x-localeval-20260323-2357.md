@@ -2341,3 +2341,27 @@
   - two-seed mean for `xIELU + coprime_stride`: artifact `11,366,545`, roundtrip `2.376563`
   - compared with the earlier two-seed `coprime_stride` baseline mean `2.382876`, this is a real quality gain.
 - Decision: KEEP; finish the symmetric `q45` stack on this seed and then stop MLX-side proof work
+
+## Export Stack Check — xIELU + `coprime_stride` + `q45`, Seed `2024`
+
+- Goal: finish the symmetric `q45` stack check on the second confirmed `xIELU + coprime_stride` checkpoint.
+- Setup:
+  - export-only eval of `logs/fullshard_8l_dim496_mlp3x_coprime_xielu_100_seed2024_mlx_model.npz`
+  - dataset `fineweb10B_sp1024`
+  - `QUANT_INT6_LAYER_START=4`
+  - `QUANT_INT6_LAYER_END=5`
+  - `QUANT_INT6_TARGET=all`
+- Result:
+  - artifact `10,221,509`
+  - float `val_bpb` `2.377860`
+  - roundtrip `val_bpb` `2.378868`
+  - roundtrip delta `+0.001008`
+- Comparison:
+  - same `xIELU + coprime_stride` checkpoint with baseline export: artifact `11,363,970`, roundtrip `2.378924`
+  - previous `xIELU + coprime_stride + q45` seed `1337`: artifact `10,227,014`, roundtrip `2.374174`
+- Read:
+  - the best stack now holds symmetrically across both full-shard seeds.
+  - two-seed mean for `xIELU + coprime_stride + q45`: artifact `10,224,262`, roundtrip `2.376521`
+  - compared with baseline export on the same `xIELU + coprime_stride` checkpoints, that is about `1.14 MB` smaller with effectively no quality loss.
+  - this is the strongest complete MLX pairing produced on the branch.
+- Decision: KEEP; stop MLX-side screening and move this exact recipe to `1xH100` next
