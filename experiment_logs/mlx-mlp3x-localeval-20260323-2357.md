@@ -2310,3 +2310,34 @@
   - it saves about `1.14 MB` while staying effectively tied on roundtrip quality.
   - this is now the strongest complete MLX pairing on the branch.
 - Decision: KEEP; stop spending MLX time on more proof and treat `1xH100` as the next validation step
+
+## Activation Check — xIELU on `8L x 496, MLP3 + coprime_stride`, Seed `2024`
+
+- Goal: confirm that the xIELU gain on the harder full-shard proxy survives a second seed before handing off to GPU validation.
+- Setup:
+  - dataset `fineweb10B_sp1024`
+  - `ITERATIONS=100`
+  - `TRAIN_BATCH_TOKENS=8192`
+  - `TRAIN_SEQ_LEN=256`
+  - `SEED=2024`
+  - `MLP_ACTIVATION=xielu`
+  - architecture otherwise unchanged:
+    - `NUM_LAYERS=8`
+    - `MODEL_DIM=496`
+    - `NUM_HEADS=8`
+    - `NUM_KV_HEADS=4`
+    - `MLP_MULT=3`
+    - `TRAIN_LOADER_MODE=coprime_stride`
+- Result:
+  - artifact `11,363,970`
+  - float `val_bpb` `2.377860`
+  - roundtrip `val_bpb` `2.378924`
+  - roundtrip delta `+0.001064`
+- Comparison:
+  - previous xIELU seed `1337`: artifact `11,369,120`, roundtrip `2.374201`
+  - current `coprime_stride` baseline seed `2024`: artifact `11,265,584`, roundtrip `2.384133`
+- Read:
+  - xIELU survives the second seed on the harder proxy.
+  - two-seed mean for `xIELU + coprime_stride`: artifact `11,366,545`, roundtrip `2.376563`
+  - compared with the earlier two-seed `coprime_stride` baseline mean `2.382876`, this is a real quality gain.
+- Decision: KEEP; finish the symmetric `q45` stack on this seed and then stop MLX-side proof work
