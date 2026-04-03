@@ -86,6 +86,10 @@ class Hyperparameters:
     adam_eps = float(os.environ.get("ADAM_EPS", 1e-8))
     grad_clip_norm = float(os.environ.get("GRAD_CLIP_NORM", 0.0))
 
+    # Multi-Token Prediction (MTP) auxiliary heads — stripped at export time.
+    mtp_heads = int(os.environ.get("MTP_HEADS", "1"))        # 0 = disabled
+    mtp_loss_weight = float(os.environ.get("MTP_LOSS_WEIGHT", "0.15"))
+
 # -----------------------------
 # MUON OPTIMIZER 
 # -----------------------------
@@ -688,6 +692,8 @@ class GPT(nn.Module):
         self.lm_head = None if tie_embeddings else CastedLinear(model_dim, vocab_size, bias=False)
         if self.lm_head is not None:
             self.lm_head._zero_init = True
+        # MTP auxiliary heads: predict tokens at t+2, t+3, ... (discarded at export)
+        self.mtp_projs: nn.ModuleList = nn.ModuleList()
         self._init_weights()
 
     def _init_weights(self) -> None:
@@ -697,7 +703,7 @@ class GPT(nn.Module):
             if isinstance(module, nn.Linear) and getattr(module, "_zero_init", False):
                 nn.init.zeros_(module.weight)
 
-    def forward(self, input_ids: Tensor, target_ids: Tensor) -> Tensor:
+    def forward(self, input_ids: Tensor, target_ids: Tensor, mtp_weight: float = 0.0) -> Tensor:
         x = self.tok_emb(input_ids)
         x = F.rms_norm(x, (x.size(-1),))
         x0 = x
@@ -712,16 +718,35 @@ class GPT(nn.Module):
                 x = x + self.skip_weights[i].to(dtype=x.dtype)[None, None, :] * skips.pop()
             x = self.blocks[self.num_encoder_layers + i](x, x0)
 
-        x = self.final_norm(x).reshape(-1, x.size(-1))
+        # x: [B, T, D] — keep sequence dim for MTP
+        h = self.final_norm(x)
+        B, T, D = h.shape
+        h_flat = h.reshape(-1, D)
         targets = target_ids.reshape(-1)
         if self.tie_embeddings:
-            logits_proj = F.linear(x, self.tok_emb.weight)
+            logits_proj = F.linear(h_flat, self.tok_emb.weight)
         else:
             if self.lm_head is None:
                 raise RuntimeError("lm_head is required when tie_embeddings=False")
-            logits_proj = self.lm_head(x)
+            logits_proj = self.lm_head(h_flat)
         logits = self.logit_softcap * torch.tanh(logits_proj / self.logit_softcap)
-        return F.cross_entropy(logits.float(), targets, reduction="mean")
+        main_loss = F.cross_entropy(logits.float(), targets, reduction="mean")
+
+        if mtp_weight <= 0.0 or len(self.mtp_projs) == 0:
+            return main_loss
+
+        # MTP: predict tokens at t+2, t+3, ...
+        total_loss = main_loss
+        emb_w = self.tok_emb.weight
+        for k, proj in enumerate(self.mtp_projs):
+            offset = k + 2
+            if T <= offset:
+                continue
+            aux_h = proj(h[:, :T - offset]).reshape(-1, D)
+            aux_logits = self.logit_softcap * torch.tanh(F.linear(aux_h, emb_w) / self.logit_softcap)
+            aux_targets = target_ids[:, offset - 1:T - 1].reshape(-1)
+            total_loss = total_loss + mtp_weight * F.cross_entropy(aux_logits.float(), aux_targets, reduction="mean")
+        return total_loss
 
 
 # -----------------------------
@@ -836,6 +861,11 @@ def main() -> None:
         rope_base=args.rope_base,
         qk_gain_init=args.qk_gain_init,
     ).to(device).bfloat16()
+    # MTP auxiliary projection heads (training only, stripped at export)
+    for _ in range(args.mtp_heads):
+        proj = CastedLinear(args.model_dim, args.model_dim, bias=False)
+        proj.float()
+        base_model.mtp_projs.append(proj.to(device))
     for module in base_model.modules():
         if isinstance(module, CastedLinear):
             module.float()
@@ -854,6 +884,9 @@ def main() -> None:
         for name, p in block_named_params
         if p.ndim == 2 and not any(pattern in name for pattern in CONTROL_TENSOR_NAME_PATTERNS)
     ]
+    # MTP projection weights are 2D matrices → Muon
+    for proj in base_model.mtp_projs:
+        matrix_params.append(proj.weight)
     scalar_params = [
         p
         for name, p in block_named_params
@@ -945,7 +978,7 @@ def main() -> None:
                     model.require_backward_grad_sync = micro_step == grad_accum_steps - 1
                 x, y = train_loader.next_batch(args.train_batch_tokens, args.train_seq_len, grad_accum_steps)
                 with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=True):
-                    warmup_loss = model(x, y)
+                    warmup_loss = model(x, y, mtp_weight=args.mtp_loss_weight)
                 (warmup_loss * grad_scale).backward()
             for opt in optimizers:
                 opt.step()
@@ -1013,7 +1046,7 @@ def main() -> None:
                 model.require_backward_grad_sync = micro_step == grad_accum_steps - 1
             x, y = train_loader.next_batch(args.train_batch_tokens, args.train_seq_len, grad_accum_steps)
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=True):
-                loss = model(x, y)
+                loss = model(x, y, mtp_weight=args.mtp_loss_weight)
             train_loss += loss.detach()
             (loss * grad_scale).backward()
         train_loss /= grad_accum_steps
@@ -1065,15 +1098,18 @@ def main() -> None:
     # Save the raw state (useful for debugging/loading in PyTorch directly), then always produce
     # the compressed int8+zlib artifact and validate the round-tripped weights.
 
+    # Strip MTP auxiliary heads before export — they are training-only
+    export_state = {k: v for k, v in base_model.state_dict().items() if not k.startswith("mtp_projs.")}
+
     if master_process:
-        torch.save(base_model.state_dict(), "final_model.pt")
+        torch.save(export_state, "final_model.pt")
         model_bytes = os.path.getsize("final_model.pt")
         code_bytes = len(code.encode("utf-8"))
         log0(f"Serialized model: {model_bytes} bytes")
         log0(f"Code size: {code_bytes} bytes")
         log0(f"Total submission size: {model_bytes + code_bytes} bytes")
 
-    quant_obj, quant_stats = quantize_state_dict_int8(base_model.state_dict())
+    quant_obj, quant_stats = quantize_state_dict_int8(export_state)
     quant_buf = io.BytesIO()
     torch.save(quant_obj, quant_buf)
     quant_raw = quant_buf.getvalue()
@@ -1096,6 +1132,7 @@ def main() -> None:
     with open("final_model.int8.ptz", "rb") as f:
         quant_blob_disk = f.read()
     quant_state = torch.load(io.BytesIO(zlib.decompress(quant_blob_disk)), map_location="cpu")
+    base_model.mtp_projs = nn.ModuleList()  # clear before roundtrip load (MTP stripped from export)
     base_model.load_state_dict(dequantize_state_dict_int8(quant_state), strict=True)
     torch.cuda.synchronize()
     t_qeval = time.perf_counter()
