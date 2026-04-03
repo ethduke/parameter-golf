@@ -89,6 +89,8 @@ class Hyperparameters:
     # Multi-Token Prediction (MTP) auxiliary heads — stripped at export time.
     mtp_heads = int(os.environ.get("MTP_HEADS", "1"))        # 0 = disabled
     mtp_loss_weight = float(os.environ.get("MTP_LOSS_WEIGHT", "0.15"))
+    # Coprime-stride data loader: golden-ratio stride for uniform dataset coverage.
+    coprime_stride = bool(int(os.environ.get("COPRIME_STRIDE", "1")))
 
 # -----------------------------
 # MUON OPTIMIZER 
@@ -481,14 +483,48 @@ class TokenStream:
 class DistributedTokenLoader:
     # Each call consumes a contiguous chunk from the shared token stream, then slices out
     # one disjoint span per rank. The extra "+1" token lets us build (x, y) by shifting.
-    def __init__(self, pattern: str, rank: int, world_size: int, device: torch.device):
+    # With coprime_stride=True, loads all tokens into RAM and uses a golden-ratio stride
+    # for pseudo-random uniform coverage without repetition (better gradient diversity).
+    def __init__(self, pattern: str, rank: int, world_size: int, device: torch.device,
+                 coprime_stride: bool = False, seed: int = 1337):
         self.rank = rank
         self.world_size = world_size
         self.device = device
-        self.stream = TokenStream(pattern)
+        self.coprime_stride = coprime_stride
+        if coprime_stride:
+            files = sorted(glob.glob(pattern))
+            all_tokens = np.concatenate([np.frombuffer(open(f, "rb").read(), dtype=np.uint16).astype(np.int32) for f in files])
+            self.all_tokens = all_tokens
+            self.pos = (seed + rank) % max(1, len(all_tokens))
+            self.stride = 1
+            self.span = 0
+            self._seq_len = -1
+        else:
+            self.stream = TokenStream(pattern)
+
+    def _ensure_stride(self, seq_len: int) -> None:
+        if self._seq_len == seq_len:
+            return
+        span = len(self.all_tokens) - seq_len
+        stride = max(1, int(span * 0.61803398875))
+        while math.gcd(stride, span) != 1:
+            stride += 1
+        self.stride = stride
+        self.span = span
+        self._seq_len = seq_len
 
     def next_batch(self, global_tokens: int, seq_len: int, grad_accum_steps: int) -> tuple[Tensor, Tensor]:
         local_tokens = global_tokens // (self.world_size * grad_accum_steps)
+        if self.coprime_stride:
+            self._ensure_stride(seq_len)
+            n_seqs = local_tokens // seq_len
+            starts = (self.pos + self.stride * np.arange(n_seqs, dtype=np.int64)) % self.span
+            self.pos = int((self.pos + self.stride * n_seqs) % self.span)
+            offsets = starts[:, None] + np.arange(seq_len + 1, dtype=np.int64)[None, :]
+            seqs = self.all_tokens[offsets]
+            x = torch.from_numpy(seqs[:, :-1].copy()).to(dtype=torch.int64)
+            y = torch.from_numpy(seqs[:, 1:].copy()).to(dtype=torch.int64)
+            return x.to(self.device, non_blocking=True), y.to(self.device, non_blocking=True)
         per_rank_span = local_tokens + 1
         chunk = self.stream.take(per_rank_span * self.world_size)
         start = self.rank * per_rank_span
@@ -946,7 +982,7 @@ def main() -> None:
     # DATA LOADER & MODEL WARMUP
     # -----------------------------
 
-    train_loader = DistributedTokenLoader(args.train_files, rank, world_size, device)
+    train_loader = DistributedTokenLoader(args.train_files, rank, world_size, device, coprime_stride=args.coprime_stride, seed=args.seed)
 
     def zero_grad_all() -> None:
         for opt in optimizers:
@@ -991,7 +1027,7 @@ def main() -> None:
         zero_grad_all()
         if distributed:
             model.require_backward_grad_sync = True
-        train_loader = DistributedTokenLoader(args.train_files, rank, world_size, device)
+        train_loader = DistributedTokenLoader(args.train_files, rank, world_size, device, coprime_stride=args.coprime_stride, seed=args.seed)
 
     # -----------------------------
     # MAIN TRAINING LOOP
