@@ -38,25 +38,48 @@ Noise floor: 0.001 BPB at 3-seed mean. Differences <0.001 are equivalent.
 
 Base: LEAKY=0.3 + MIN_LR=0.10
 
-| Run | Config | Train val_bpb | Roundtrip | Sliding-window |
-|-----|--------|--------------|-----------|----------------|
-| s2_e1_rebase | — (baseline) | 1.1486 | 1.1505 | **1.1270** |
-| s2_value_res | VALUE_RESIDUAL=1 | running | — | — |
-| s2_diff_attn | DIFF_ATTN=1 | queued | — | — |
-| s2_hyper_conn | HYPER_CONN=1 | queued | — | — |
+| Run | Config | Train val_bpb | Roundtrip | Sliding-window | Verdict |
+|-----|--------|--------------|-----------|----------------|---------|
+| s2_e1_rebase | — (baseline) | 1.1486 | 1.1505 | **1.1270** | reference |
+| s2_value_res | VALUE_RESIDUAL=1 | 1.1709 | 1.1715 | 1.5798 | ❌ +0.45 (eval-path bug + bad training) |
+| s2_diff_attn | DIFF_ATTN=1 (ICLR 2025) | 1.1986 | 1.2130 | 1.1898 | ❌ +0.063 (217ms/step → halved training) |
+| s2_hyper_conn | HYPER_CONN=1 (2025) | 1.1550 | 1.1578 | 1.1344 | ❌ +0.007 marginal |
+
+## Stage 3 (8×H100) — MLA + DuQuant + combo
+
+| Run | Config | Train val_bpb | Roundtrip | Sliding-window | Verdict |
+|-----|--------|--------------|-----------|----------------|---------|
+| s3_e1_rebase | — (baseline) | 1.1485 | 1.1505 | **1.1269** | reference |
+| s3_mla | MLA=1 MLA_LATENT_DIM=64 | 1.1736 | 1.1747 | 1.1512 | ❌ +0.024 (DeepSeek MLA — frees 2.2M params, loses K/V expressivity) |
+| s3_duquant | DUQUANT=1 | 1.1485 | 1.1508 | 1.1272 | ≈ tied (+0.0003) |
+| s3_mla_duquant | MLA=1 DUQUANT=1 | 1.1725 | 1.1735 | 1.1501 | ❌ +0.023 |
+
+## Stage 4 (8×H100) — FlatQuant α sweep ✅ FIRST WIN
+
+Simplified FlatQuant (NeurIPS 2024): per-column smoothing `σ_j = max(|W[:,j]|)^α` + Hadamard + int6 per-row.
+Storage: one fp16 σ per column (~22KB total overhead).
+
+| Run | Config | Train val_bpb | Roundtrip | Sliding-window | Verdict |
+|-----|--------|--------------|-----------|----------------|---------|
+| s4_e1_rebase | — (baseline) | 1.1497 | 1.1518 | **1.1283** | reference |
+| **s4_flatquant_a05** | **FLATQUANT=1 ALPHA=0.5** | **1.1486** | **1.1492** | **1.1255** | **✅ −0.0028 (first win, above 0.001 noise floor)** |
+| s4_flatquant_a025 | FLATQUANT=1 ALPHA=0.25 | (interrupted — SSH down) | — | — | — |
+| s4_flatquant_a075 | FLATQUANT=1 ALPHA=0.75 | queued | — | — | — |
 
 # Findings
 
-1. **Best confirmed stack so far**: LEAKY=0.3 + MIN_LR=0.10 → sliding-window **1.1270**.
-2. **MIN_LR_RATIO=0.10 is the single confirmed novel training-quality win** (−0.005 BPB on top of competition defaults at full budget).
-3. **Short-budget regularization wins do not transfer**. Phase B combo (QN+RES+CYCLIC) won −0.104 BPB at 580 steps but +0.214 BPB at 5900 steps — the model couldn't converge with QN noise injection enabled.
-4. **LEAKY=0.5 vs 0.3 is statistically tied at full budget** (Δ=0.0003 ≪ 0.001 noise floor). Short-budget claim that 0.5 wins on roundtrip was eval-noise artifact.
-5. **MTP (DeepSeek-V3) doesn't transfer to 16MB**. Extra prediction heads compete for tight parameter budget; net +0.015 BPB regression.
-6. **Sliding-window eval is 8× faster on 8×H100** than 1×H100 (~95s vs ~840s).
-7. **Server-to-server variance: ±0.001 BPB** on E1 re-runs across different vast.ai instances. Re-baseline on every new server.
+1. **FlatQuant (α=0.5) is the first novel win**: sliding-window −0.0028 BPB. Per-column sqrt smoothing before Hadamard rotation improves quantization precision in high-activation columns.
+2. **Pure architectural novelty consistently regresses** at this scale: DiffAttn, Hyper-Connections, Value Residual, MTP, MLA all hurt BPB. Competition base is too optimized for additive architecture changes.
+3. **Export-only techniques (DuQuant, FlatQuant) are the right axis**: don't slow training, don't eat param budget, can compound.
+4. **MIN_LR_RATIO=0.10** confirmed −0.005 BPB on top of competition defaults at full budget.
+5. **Short-budget regularization wins do not transfer**. Phase B combo (QN+RES+CYCLIC) won −0.104 BPB at 580 steps but +0.214 BPB at 5900 steps.
+6. **LEAKY=0.5 vs 0.3 is statistically tied at full budget** (Δ=0.0003 ≪ 0.001 noise floor).
+7. **MTP (DeepSeek-V3) doesn't transfer to 16MB**. Extra prediction heads compete for tight parameter budget.
+8. **Sliding-window eval is 8× faster on 8×H100** than 1×H100 (~95s vs ~840s).
+9. **Server-to-server variance: ±0.001 BPB** on E1 re-runs. Re-baseline on every new server.
 
 # Competition reference
 
 - Competition leaderboard SOTA: **1.05651** BPB (PR #2135)
 - Open PR #1911 (pre-quant TTT + CaseOps): **1.03540** BPB
-- Our current best (E1): **1.1270** BPB → gap 0.071
+- Our current best (E1 + FlatQuant α=0.5): **1.1255** BPB → gap 0.069

@@ -121,6 +121,13 @@ class Hyperparameters:
     diff_attn = bool(int(os.environ.get("DIFF_ATTN", "0")))              # Differential Attention ICLR 2025
     diff_attn_lambda_init = float(os.environ.get("DIFF_ATTN_LAMBDA_INIT", "0.8"))
     hyper_conn = bool(int(os.environ.get("HYPER_CONN", "0")))            # Hyper-Connections (2025)
+    mla = bool(int(os.environ.get("MLA", "0")))                          # DeepSeek MLA: down-up KV projection
+    mla_latent_dim = int(os.environ.get("MLA_LATENT_DIM", "64"))         # latent rank for KV compression
+    duquant = bool(int(os.environ.get("DUQUANT", "0")))                  # DuQuant: permutation + Hadamard (NeurIPS 2024)
+    flatquant = bool(int(os.environ.get("FLATQUANT", "0")))              # FlatQuant: per-column smoothing + Hadamard (NeurIPS 2024)
+    flatquant_alpha = float(os.environ.get("FLATQUANT_ALPHA", "0.5"))    # smoothing exponent (0=no smooth, 1=full normalize)
+    squeezellm = bool(int(os.environ.get("SQUEEZELLM", "0")))            # SqueezeLLM: sparse outliers in float16 + dense int6 (ICML 2024)
+    squeezellm_sparsity = float(os.environ.get("SQUEEZELLM_SPARSITY", "0.0045"))  # fraction of weights stored sparse
 _TURBO_MUON: bool = False
 _XIELU: bool = False
 _QN_NOISE: float = 0.0
@@ -137,6 +144,8 @@ _VALUE_RESIDUAL: bool = False      # block-0 output residual skip
 _DIFF_ATTN: bool = False           # Differential Attention (two softmax maps, subtract)
 _DIFF_ATTN_LAMBDA_INIT: float = 0.8
 _HYPER_CONN: bool = False          # Hyper-Connections: learned mixing across all prior layers
+_MLA: bool = False                 # DeepSeek MLA: latent-rank KV compression
+_MLA_LATENT_DIM: int = 64          # rank for KV down-projection
 
 class xIELU(nn.Module):
     """Expanded Integral ELU (arxiv:2411.13010). Drop-in for ReLU². 2 trainable params/layer."""
@@ -603,9 +612,20 @@ class CausalSelfAttention(nn.Module):
         if self.head_dim % 2 != 0:
             raise ValueError("head_dim must be even for RoPE")
         kv_dim = self.num_kv_heads * self.head_dim
+        self.kv_dim = kv_dim
         self.c_q = CastedLinear(dim, dim, bias=False)
-        self.c_k = CastedLinear(dim, kv_dim, bias=False)
-        self.c_v = CastedLinear(dim, kv_dim, bias=False)
+        # DeepSeek MLA: replace independent c_k/c_v with low-rank shared latent (saves params).
+        # Input → latent (d_c) → up-project to [K | V] concatenated (2*kv_dim).
+        if _MLA:
+            self.c_kv_down = CastedLinear(dim, _MLA_LATENT_DIM, bias=False)
+            self.c_kv_up = CastedLinear(_MLA_LATENT_DIM, 2 * kv_dim, bias=False)
+            self.c_k = None
+            self.c_v = None
+        else:
+            self.c_kv_down = None
+            self.c_kv_up = None
+            self.c_k = CastedLinear(dim, kv_dim, bias=False)
+            self.c_v = CastedLinear(dim, kv_dim, bias=False)
         self.proj = CastedLinear(dim, dim, bias=False)
         self.proj._zero_init = True
         self.q_gain = nn.Parameter(torch.full((num_heads,), qk_gain_init, dtype=torch.float32))
@@ -629,8 +649,16 @@ class CausalSelfAttention(nn.Module):
     def forward(self, x: Tensor, v_embed: Tensor | None = None) -> Tensor:
         bsz, seqlen, dim = x.shape
         q = self.c_q(x).reshape(bsz, seqlen, self.num_heads, self.head_dim)
-        k = self.c_k(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim)
-        v = self.c_v(x)
+        if _MLA and self.c_kv_down is not None:
+            # MLA: down-project to latent, then up-project to concatenated [K | V]
+            kv_latent = self.c_kv_down(x)              # [B, T, latent_dim]
+            kv = self.c_kv_up(kv_latent)               # [B, T, 2*kv_dim]
+            k_flat, v_flat = kv.chunk(2, dim=-1)       # each [B, T, kv_dim]
+            k = k_flat.reshape(bsz, seqlen, self.num_kv_heads, self.head_dim)
+            v = v_flat
+        else:
+            k = self.c_k(x).reshape(bsz, seqlen, self.num_kv_heads, self.head_dim)
+            v = self.c_v(x)
         if v_embed is not None:
             v = v + v_embed
         v = v.reshape(bsz, seqlen, self.num_kv_heads, self.head_dim)
@@ -1140,7 +1168,7 @@ def quantize_int6_per_row(t: Tensor, clip_range: int = 31) -> tuple[Tensor, Tens
     scale = torch.tensor(amax / clip_range if amax > 0 else 1.0, dtype=torch.float16)
     q = torch.clamp(torch.round(t32 / scale.float()), -clip_range, clip_range).to(torch.int8)
     return q, scale
-def mixed_quantize_int6(state_dict: dict[str, Tensor], int6_cats: set[str], quip_had: bool = False):
+def mixed_quantize_int6(state_dict: dict[str, Tensor], int6_cats: set[str], quip_had: bool = False, duquant: bool = False, flatquant: bool = False, flatquant_alpha: float = 0.5, squeezellm: bool = False, squeezellm_sparsity: float = 0.0045):
     num_layers_total = max(
         (int(k.split(".")[1]) for k in state_dict if k.startswith("blocks.")),
         default=0,
@@ -1160,7 +1188,52 @@ def mixed_quantize_int6(state_dict: dict[str, Tensor], int6_cats: set[str], quip
             meta[name] = "passthrough_ctrl"
             continue
         if cat in int6_cats and t.ndim >= 1:
-            if quip_had and t.ndim == 2 and _is_pow2(t.shape[-1]):
+            if squeezellm and t.ndim == 2:
+                # SqueezeLLM (ICML 2024, arxiv:2306.07629): top-k outliers as sparse fp16, rest int6.
+                # Sensitivity proxy: absolute magnitude (paper uses Hessian; magnitude is cheap proxy).
+                # Outliers are zeroed before int6 quantization → dense int6 has tighter range → better precision.
+                n_outliers = int(t.numel() * squeezellm_sparsity)
+                t32 = t.float()
+                flat = t32.abs().flatten()
+                if n_outliers > 0:
+                    threshold = torch.topk(flat, n_outliers, largest=True).values[-1]
+                    outlier_mask = t32.abs() >= threshold
+                    outlier_indices = outlier_mask.flatten().nonzero(as_tuple=False).flatten().to(torch.int32)
+                    outlier_values = t32.flatten()[outlier_indices.long()].to(torch.float16)
+                    t_dense = t32 * (~outlier_mask).float()  # zero out outliers
+                    result[name + ".sq_idx"] = outlier_indices
+                    result[name + ".sq_val"] = outlier_values
+                else:
+                    t_dense = t32
+                q, s = quantize_int6_per_row(t_dense.to(t.dtype))
+                meta[name] = {"type": "int6", "squeezellm": True, "shape": list(t.shape)}
+            elif flatquant and t.ndim == 2 and _is_pow2(t.shape[-1]):
+                # FlatQuant (NeurIPS 2024, simplified): per-column smoothing scale + Hadamard.
+                # Equalize per-column dynamic range before rotation so Hadamard spreads uniformly.
+                # sigma[j] = max(|W[:, j]|)^alpha; W' = W / sigma (broadcast); store sigma to undo.
+                col_max = t.float().abs().amax(dim=0).clamp_min(1e-8)        # [D]
+                sigma = col_max ** flatquant_alpha                            # [D]
+                t_smooth = t.float() / sigma[None, :]                         # [out, D]
+                d = (torch.randint(0, 2, (t.shape[-1],), dtype=torch.float32) * 2 - 1)
+                t_rot = _had_transform(t_smooth * d[None, :])
+                q, s = quantize_int6_per_row(t_rot)
+                result[name + ".had_d"] = d.to(torch.float16)
+                result[name + ".sigma"] = sigma.to(torch.float16)
+                meta[name] = {"type": "int6", "had": True, "flatquant": True}
+            elif duquant and t.ndim == 2 and _is_pow2(t.shape[-1]):
+                # DuQuant (NeurIPS 2024): permute columns by L2 magnitude to group outliers,
+                # then apply Hadamard rotation. Hadamard spreads grouped outliers more
+                # uniformly than when they're scattered across columns.
+                col_norm = t.float().norm(dim=0)                          # [D]
+                perm = torch.argsort(col_norm, descending=True)           # [D]
+                t_perm = t[:, perm]                                       # permuted columns
+                d = (torch.randint(0, 2, (t.shape[-1],), dtype=torch.float32) * 2 - 1)
+                t_rot = _had_transform(t_perm * d[None, :])
+                q, s = quantize_int6_per_row(t_rot)
+                result[name + ".had_d"] = d.to(torch.float16)
+                result[name + ".perm"] = perm.to(torch.int16)
+                meta[name] = {"type": "int6", "had": True, "duquant": True}
+            elif quip_had and t.ndim == 2 and _is_pow2(t.shape[-1]):
                 d = (torch.randint(0, 2, (t.shape[-1],), dtype=torch.float32) * 2 - 1)
                 t_rot = _had_transform(t * d[None, :])
                 q, s = quantize_int6_per_row(t_rot)
@@ -1196,16 +1269,33 @@ def dequantize_mixed_int6(result: dict[str, Tensor], meta: dict[str, object],
             w = (q.float() * s.float().view(q.shape[0], *([1] * (q.ndim - 1))))
         else:
             w = (q.float() * float(s.item()))
+        if isinstance(info, dict) and info.get("squeezellm"):
+            # Scatter sparse outliers back into the dense int6 reconstruction.
+            sq_idx = result.get(name + ".sq_idx")
+            sq_val = result.get(name + ".sq_val")
+            if sq_idx is not None and sq_val is not None:
+                w_flat = w.flatten()
+                w_flat[sq_idx.long()] = sq_val.float()
+                w = w_flat.reshape(w.shape)
         if isinstance(info, dict) and info.get("had"):
             d = result[name + ".had_d"].float()
             w = _had_transform(w) * d[None, :]  # inverse: H then D (both self-inverse)
+            if info.get("duquant"):
+                # Inverse permutation: undo the column reordering applied at quant time
+                perm = result[name + ".perm"].long()
+                inv_perm = torch.argsort(perm)
+                w = w[:, inv_perm]
+            if info.get("flatquant"):
+                # Inverse smoothing: multiply by per-column sigma to restore weight magnitudes
+                sigma = result[name + ".sigma"].float()
+                w = w * sigma[None, :]
         out[name] = w.to(orig_dtype)
     return out
 def main() -> None:
     global zeropower_via_newtonschulz5, _TURBO_MUON, _XIELU, _QN_NOISE, _MOA, _MOA_LOCAL_HEADS, _MOA_LOCAL_WINDOW
     global _LEAKY_RELU_SLOPE, _RELU_ATTN, _SPARSE_ATTN_GATE, _SPARSE_ATTN_GATE_WINDOW
     global _NEFTUNE_ALPHA, _Z_LOSS_WEIGHT, _VALUE_RESIDUAL
-    global _DIFF_ATTN, _DIFF_ATTN_LAMBDA_INIT, _HYPER_CONN
+    global _DIFF_ATTN, _DIFF_ATTN_LAMBDA_INIT, _HYPER_CONN, _MLA, _MLA_LATENT_DIM
     code = Path(__file__).read_text(encoding="utf-8")
     args = Hyperparameters()
     _TURBO_MUON = args.turbo_muon
@@ -1224,6 +1314,8 @@ def main() -> None:
     _DIFF_ATTN = args.diff_attn
     _DIFF_ATTN_LAMBDA_INIT = args.diff_attn_lambda_init
     _HYPER_CONN = args.hyper_conn
+    _MLA = args.mla
+    _MLA_LATENT_DIM = args.mla_latent_dim
     if args.resonance_rope:
         args.rope_base = (args.train_seq_len / (2 * math.pi)) ** (args.rope_dims / max(args.rope_dims - 2, 1))
 
@@ -1657,7 +1749,7 @@ def main() -> None:
         log0(f"Serialized model: {model_bytes} bytes")
         log0(f"Code size: {code_bytes} bytes")
     sd_cpu = {k: v.detach().cpu() for k, v in export_sd.items()}
-    quant_result, quant_meta = mixed_quantize_int6(sd_cpu, {"mlp", "attn"}, quip_had=args.quip_had)
+    quant_result, quant_meta = mixed_quantize_int6(sd_cpu, {"mlp", "attn"}, quip_had=args.quip_had, duquant=args.duquant, flatquant=args.flatquant, flatquant_alpha=args.flatquant_alpha, squeezellm=args.squeezellm, squeezellm_sparsity=args.squeezellm_sparsity)
     quant_buf = io.BytesIO()
     torch.save({"w": quant_result, "m": quant_meta}, quant_buf)
     quant_raw = quant_buf.getvalue()
