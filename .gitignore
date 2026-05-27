@@ -9,3 +9,10 @@ data/docs_selected.jsonl
 .mypy_cache/
 .venv
 logs/
+
+# Local Claude state (settings, worktrees, transcripts)
+.claude/
+
+# Local research plans (not for public commit)
+experiment_logs/technique-plan.md
+experiment_logs/technique-plan_old.md
